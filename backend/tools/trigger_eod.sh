@@ -22,20 +22,22 @@ submit() {
 
 job="$(submit)"
 for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    job_id="$(printf '%s' "$job" | jq -er '.id | select(test("^[0-9a-f-]{36}$"))')"
-    job="$(curl --silent --show-error --fail --max-time 8 "$origin/api/b3/scans/$job_id")"
-    status="$(printf '%s' "$job" | jq -er '.status')"
     kind="$(printf '%s' "$job" | jq -er '.kind')"
+    if [ "$kind" = manual ]; then
+        sleep 5
+        job="$(submit)"
+        continue
+    fi
+    job_id="$(printf '%s' "$job" | jq -er '.id | select(test("^[0-9a-f-]{36}$"))')"
+    job="$(curl --silent --show-error --fail --max-time 8 \
+        --header "Authorization: Bearer $DESCHART_B3_EOD_TOKEN" "$origin/api/b3/eod/jobs/$job_id")"
+    status="$(printf '%s' "$job" | jq -er '.status')"
     case "$status" in
         queued|running) sleep 5 ;;
         *)
-            if [ "$kind" = manual ]; then
-                job="$(submit)"
-            else
-                printf '%s\n' "$job" | jq '{id, session, status, counts}'
-                [ "$status" = complete ]
-                exit
-            fi ;;
+            printf '%s\n' "$job" | jq '{id, session, status, counts}'
+            [ "$status" = complete ]
+            exit ;;
     esac
 done
 echo 'Auto EOD belum selesai ketika batas pemeriksaan tercapai.' >&2

@@ -4,7 +4,7 @@ import os
 from datetime import datetime, time, timezone
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
-from math import sin
+from math import ceil, sin
 from pathlib import Path
 from threading import Lock
 from time import monotonic, sleep
@@ -115,6 +115,10 @@ class OperatorProvider:
             url = urlsplit(endpoint)
             if url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment:
                 raise ValueError("Market endpoint must be an HTTPS base URL")
+
+    @property
+    def retry_after_seconds(self) -> int:
+        return max(1, ceil(self._backoff_until - monotonic()))
 
     @property
     def universe(self) -> Universe:

@@ -95,10 +95,10 @@ class Coordinator:
                     if startup:
                         self.store.retire_other_source(worker, scope, eod_enabled=self.eod_enabled)
                     self._run(worker, scope)
-        except Exception:
+        except Exception as exc:
             # Job rows and completed outcomes survive. A future trigger can resume.
             # Avoid logging exception arguments from connection strings.
-            LOG.error("B3 scan interrupted; durable progress retained")
+            LOG.error("DESCHART scan interrupted; durable progress retained (%s)", type(exc).__name__)
 
     def _run(self, worker, scope):
         job = self.store.pending(worker, scope, eod_enabled=self.eod_enabled)
@@ -154,3 +154,6 @@ class Coordinator:
         else:
             status = "complete"
         self.store.finish(worker, job["id"], status, status in ("complete", "partial"))
+        LOG.info("DESCHART scan %s session=%s status=%s success=%d failed=%d skipped=%d unavailable=%d",
+                 job["kind"], job["session"], status, counts["success"], counts["failed"],
+                 counts["skipped"], counts["unavailable"])

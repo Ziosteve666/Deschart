@@ -91,6 +91,16 @@ def test_provider_respects_retry_after(tmp_path, monkeypatch):
             provider.history(ticker)
     assert attempts == ["https://feed.example.test/UATA.json"]
 
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.b3.http import create_router
+
+    app = FastAPI()
+    app.include_router(create_router(provider))
+    response = TestClient(app).get("/api/b3/stocks/UATB")
+    assert response.status_code == 429
+    assert 30 <= int(response.headers["retry-after"]) <= 120
+
 
 
 def test_publication_cannot_declare_today_final_before_session_cutoff():

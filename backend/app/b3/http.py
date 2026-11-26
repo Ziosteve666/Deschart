@@ -1,4 +1,5 @@
 """Same-origin B3 API. Read access is limited to an explicitly enabled dataset."""
+import logging
 import os
 import re
 import secrets
@@ -10,7 +11,7 @@ from uuid import UUID
 import psycopg
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
 from pydantic import ValidationError
-from anyio import create_task_group, to_thread
+from anyio import create_task_group, sleep, to_thread
 
 from app.market_data.models import normalize
 from .access import enabled
@@ -19,6 +20,8 @@ from .database import verify_database
 from .jobs import JOB_LABELS, OUTCOME_LABELS, Coordinator, job_view, recent_sessions
 from .market import FixtureProvider, ProviderFailure, configured_provider
 from .store import JobConflict, PostgresStore
+
+LOG = logging.getLogger(__name__)
 
 CONFLICTS = {
     "scan_cooldown": "Tunggu sekitar satu menit sebelum memulai pemindaian berikutnya.",
@@ -66,15 +69,21 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
             if coordinator and coordinator.provider.universe:
                 if accounts:
                     pending_scope = store.active_account_scope()
-                    if pending_scope and pending_scope.endswith(":" + coordinator.scope):
+                    if pending_scope and pending_scope.split(":", 2)[-1] == coordinator.scope:
                         coordinator.work(pending_scope)
                     elif pending_scope:
                         store.fail_replaced_account_scope(pending_scope)
+                    elif eod_enabled:
+                        coordinator.work(coordinator.scope)
                 else:
                     coordinator.work(coordinator.scope, startup=True)
-        except (ProviderFailure, psycopg.Error):
-            # Health and read-only routes remain available during provider/DB outages.
-            return
+        except (ProviderFailure, psycopg.Error) as exc:
+            LOG.warning("DESCHART scan recovery deferred (%s)", type(exc).__name__)
+
+    async def recover_account_jobs():
+        while True:
+            await to_thread.run_sync(resume_on_startup)
+            await sleep(30)
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -82,8 +91,15 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
             await to_thread.run_sync(verify_database, dsn)
         async with create_task_group() as group:
             if coordinator:
-                group.start_soon(to_thread.run_sync, resume_on_startup)
-            yield
+                if accounts:
+                    group.start_soon(recover_account_jobs)
+                else:
+                    group.start_soon(to_thread.run_sync, resume_on_startup)
+            try:
+                yield
+            finally:
+                if accounts:
+                    group.cancel_scope.cancel()
 
     router = APIRouter(prefix="/api/b3", lifespan=lifespan)
 
@@ -164,8 +180,10 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
             return {**analysis.run(data, at), "mode": universe.mode, "archived": False}
         except ProviderFailure as exc:
             code = str(exc)
-            http = 404 if code == "unsupported" else 429 if code == "provider_rate_limited" else 503
-            raise HTTPException(http, reason_text(code)) from None
+            if code == "provider_rate_limited":
+                delay = getattr(provider, "retry_after_seconds", 60)
+                raise HTTPException(429, reason_text(code), headers={"Retry-After": str(delay)}) from None
+            raise HTTPException(404 if code == "unsupported" else 503, reason_text(code)) from None
         except ValidationError:
             raise HTTPException(503, reason_text("invalid_rsi_config")) from None
         except (psycopg.Error, RuntimeError):
@@ -253,6 +271,20 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
                             and job["universe"]["revision"] == universe.revision),
             "job": published_job, "rows": rows,
         }
+
+    @router.get("/eod/jobs/{job_id}")
+    def eod_job(job_id: UUID, authorization: str | None = Header(default=None)):
+        if not eod_enabled:
+            raise HTTPException(404, "Auto EOD belum diaktifkan.")
+        authorized(authorization, os.getenv("DESCHART_B3_EOD_TOKEN"))
+        service, _, _ = scans()
+        try:
+            job = store.job(service.scope, job_id)
+        except psycopg.Error:
+            raise HTTPException(503, "Status Auto EOD belum dapat dibaca.") from None
+        if not job or job["kind"] != "eod":
+            raise HTTPException(404, "Pemindaian Auto EOD ini tidak ditemukan.")
+        return job_view(job, job["outcomes"])
 
     @router.get("/eod")
     def eod_status(_user: UUID | None = Depends(research_user)):

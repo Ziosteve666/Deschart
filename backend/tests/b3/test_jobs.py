@@ -64,6 +64,9 @@ def test_manual_http_and_durable_previous_results(runtime):
     # Previous results survive a different job entering the queue.
     next_job = svc.enqueue("eod", provider.clock.date())
     assert client.get("/api/b3/screener").json()["job"]["id"] == ident
+    assert client.get(f"/api/b3/eod/jobs/{next_job['id']}", headers=MANUAL).status_code == 401
+    assert client.get(f"/api/b3/eod/jobs/{ident}", headers=EOD).status_code == 404
+    assert client.get(f"/api/b3/eod/jobs/{next_job['id']}", headers=EOD).json()["kind"] == "eod"
     svc.work(svc.scope)
     assert store.job(svc.scope, next_job["id"])["status"] == "partial"
     assert client.get("/api/b3/eod").json()["last_completed_session"] is None

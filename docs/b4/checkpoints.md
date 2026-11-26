@@ -45,3 +45,8 @@
 ## CP6 · Konfigurasi RSI
 - Headquarter B4 menyediakan perubahan periode RSI Wilder, 2–256, dengan izin admin aktif, nomor revisi dan riwayat waktu/pelaku. Nilai awal tetap 10. Job dan arsip merekam revisi yang digunakan.
 - Migrasi \`20261126230514\` diterapkan. PostgreSQL lokal menguji admin/non-admin, akun ditangguhkan, batas periode, penolakan revisi basi dan akses baca terbatas bagi role analisis. Pemeriksaan hosted mengonfirmasi default 10, RLS dan hak akses. Tes API membuktikan profil baru memakai RSI14 setelah perubahan contoh, sementara arsip sebelumnya tetap RSI10.
+
+## CP7 · Penyedia dan Auto EOD
+- Manual Scan B4 mencoba memulihkan job yang tertunda dengan lease PostgreSQL. Log mencatat status akhir, sesi, jumlah hasil dan kategori gangguan tanpa token, DSN atau identitas akun.
+- Profil meneruskan jeda `Retry-After` ketika penyedia membatasi permintaan. Penjadwal punya rute status tersendiri yang memerlukan token Auto EOD dan hanya membuka job Auto EOD.
+- Auto EOD tetap mati. Uji file/HTTPS terkontrol dan fixture lokal mencakup finalitas, rate limit, retry dan otorisasi penjadwal. Feed berlisensi, bukti hak pakai, kalender dan aturan perdagangan yang mutakhir, serta SLA vendor masih diperlukan.

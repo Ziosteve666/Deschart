@@ -11,6 +11,7 @@ VERSION = "b3.v1"
 MISSING_MESSAGES = {
     "unsupported": "Saham ini belum tercakup oleh penyedia data.",
     "suspended": "Perdagangan saham ini tercatat sedang dihentikan.",
+    "missing_snapshot": "Penyedia belum menerbitkan data saham ini.",
     "coverage_unavailable": "Penyedia belum mempunyai data saham ini.",
     "provider_unavailable": "Penyedia data belum dapat dihubungi.",
     "provider_rate_limited": "Penyedia sedang membatasi permintaan. Coba lagi nanti.",
