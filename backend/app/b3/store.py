@@ -36,25 +36,30 @@ class PostgresStore:
     def __init__(self, dsn: str):
         self.dsn = dsn
 
+    @staticmethod
+    @contextmanager
+    def writer_transaction(conn):
+        with conn.transaction():
+            conn.execute("set local statement_timeout = '5s'")
+            conn.execute("set local role deschart_market_writer")
+            yield conn
+
     @contextmanager
     def connection(self, worker=None):
         if worker is not None:
-            with worker.transaction():
-                worker.execute("set local role deschart_market_writer")
-                yield worker
+            with self.writer_transaction(worker) as conn:
+                yield conn
             return
-        with psycopg.connect(self.dsn, connect_timeout=5, sslmode="verify-full",
-                             row_factory=dict_row, options="-c statement_timeout=5000") as conn:
-            with conn.transaction():
-                conn.execute("set local role deschart_market_writer")
+        with psycopg.connect(self.dsn, connect_timeout=5, sslmode="verify-full", row_factory=dict_row) as conn:
+            with self.writer_transaction(conn):
                 yield conn
 
     @contextmanager
     def worker(self):
         # Writes use the same session that owns the lease. A disconnected
         # worker cannot write after another process takes over.
-        with psycopg.connect(self.dsn, connect_timeout=5, autocommit=True, row_factory=dict_row,
-                             options="-c statement_timeout=5000", sslmode="verify-full") as conn:
+        with psycopg.connect(self.dsn, connect_timeout=5, autocommit=True, sslmode="verify-full",
+                             row_factory=dict_row) as conn:
             row = conn.execute("select pg_try_advisory_lock(%s) as locked", (WORK_LOCK,)).fetchone()
             yield conn if row["locked"] else None
 

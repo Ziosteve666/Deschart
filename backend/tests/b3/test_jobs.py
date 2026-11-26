@@ -104,6 +104,8 @@ def test_eod_provisional_is_incomplete_and_retry_is_idempotent(runtime, monkeypa
         update={"candles": (*final.snapshot.candles[:-1], provisional)})})
     monkeypatch.setattr(provider, "history", lambda _: record)
     client = TestClient(app)
+    current = provider.clock.date().isoformat()
+    assert current in client.get("/api/b3/eod").json()["missed_sessions"]
     future = provider.clock.date() + timedelta(days=1)
     assert client.post(f"/api/b3/eod/trigger?session={future}", headers=EOD).status_code == 409
     done = client.post("/api/b3/eod/trigger", headers=EOD).json()
@@ -111,6 +113,7 @@ def test_eod_provisional_is_incomplete_and_retry_is_idempotent(runtime, monkeypa
     incomplete = client.get(f"/api/b3/scans/{ident}").json()
     assert incomplete["status"] == "incomplete"
     assert incomplete["counts"]["unavailable"] == 1
+    assert current not in client.get("/api/b3/eod").json()["missed_sessions"]
     assert client.get("/api/b3/screener").json()["job"] is None
     assert client.get("/api/b3/eod").json()["last_completed_session"] is None
     assert client.post("/api/b3/eod/trigger", headers=EOD).json()["id"] == ident
