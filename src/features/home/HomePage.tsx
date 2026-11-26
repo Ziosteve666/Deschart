@@ -29,9 +29,9 @@ export function HomePage() {
 
   useEffect(() => {
     const controller = new AbortController();
+    setLoading(true);
+    setLookupError(null);
     const runSearch = async () => {
-      setLoading(true);
-      setLookupError(null);
       try {
         const lookup = b4Enabled ? await b3.tickers(query, controller.signal) : null;
         const items = lookup ? lookup.symbols.map((ticker) => ({ ticker })) : await services.tickerUniverse.searchTickers(query);
@@ -93,7 +93,7 @@ export function HomePage() {
       if (results.length > 0) {
         setActiveIndex((prev) => (prev <= 0 ? results.length - 1 : prev - 1));
       }
-    } else if (e.key === 'Enter') {
+    } else if (e.key === 'Enter' && !loading) {
       if (isOpen && activeIndex >= 0 && results[activeIndex]) {
         e.preventDefault();
         openStock(results[activeIndex].ticker);
@@ -135,7 +135,7 @@ export function HomePage() {
                   : undefined
               }
               aria-autocomplete="list"
-              aria-label="Cari kode saham atau nama perusahaan BEI"
+              aria-label={b4Enabled ? 'Cari kode saham' : 'Cari kode saham atau nama perusahaan BEI'}
               value={query}
               onFocus={() => setIsOpen(true)}
               onChange={(e) => {
@@ -143,7 +143,7 @@ export function HomePage() {
                 setIsOpen(true);
               }}
               onKeyDown={handleKeyDown}
-              placeholder="Ketik kode atau nama emiten (misal: BBCA, Bank Mandiri, ADRO)..."
+              placeholder={b4Enabled ? 'Ketik kode saham...' : 'Ketik kode atau nama emiten (misal: BBCA, Bank Mandiri, ADRO)...'}
               className="w-full bg-transparent text-base text-[#223042] placeholder:text-[#617287]/80 focus:outline-none"
             />
             {query.length > 0 && (

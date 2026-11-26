@@ -143,7 +143,7 @@ export function WatchlistPage() {
                 setQuickAddOpen(true);
               }}
               aria-label="Tambah saham cepat ke Watchlist"
-              placeholder="Tambah ticker (misal: BBCA)..."
+              placeholder={b4Enabled ? 'Tambah kode saham...' : 'Tambah ticker (misal: BBCA)...'}
               className="w-full bg-transparent text-xs text-[#223042] placeholder:text-[#617287] focus:outline-none"
             />
           </div>
@@ -159,8 +159,8 @@ export function WatchlistPage() {
                   <button
                     key={s.ticker}
                     type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
                       addTicker(s.ticker);
                       setQuickAddQuery('');
                       setQuickAddOpen(false);
