@@ -1,11 +1,8 @@
 """Server-side controls for the protected fixture environment."""
-import base64
 import os
 import re
-import secrets
 
-from fastapi import FastAPI, Request
-from fastapi.responses import PlainTextResponse
+from fastapi import FastAPI
 
 
 def enabled(name: str) -> bool:
@@ -39,20 +36,7 @@ def configure_uat(app: FastAPI) -> bool:
     if len(set(secret_values)) != len(secret_values):
         raise ValueError("UAT, Manual Scan, and Auto EOD secrets must be distinct")
 
-    expected = base64.b64encode(f"uat:{password}".encode())
-
-    @app.middleware("http")
-    async def require_uat_access(request: Request, call_next):
-        if request.url.path == "/healthz" and request.method == "GET":
-            return await call_next(request)
-        scheme, _, supplied = request.headers.get("authorization", "").partition(" ")
-        if scheme.lower() != "basic" or not secrets.compare_digest(supplied.encode(), expected):
-            return PlainTextResponse("Akses UAT DESCHART diperlukan.", status_code=401, headers={
-                "WWW-Authenticate": 'Basic realm="DESCHART UAT", charset="UTF-8"',
-                "Cache-Control": "private, no-store",
-            })
-        response = await call_next(request)
-        response.headers["Cache-Control"] = "private, no-store"
-        return response
+    # B3 fixture pages are viewable without a browser-wide password prompt.
+    # Manual scan retains its separate bearer-token authorization in http.py.
 
     return True
