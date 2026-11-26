@@ -1,0 +1,100 @@
+{
+  "0": [
+    [
+      null,
+      null
+    ],
+    null,
+    "   No Type  Score  ... Candle Final  TP1 Source    TP2 Source\n0   1  BOW     27  ...        False  resistance  proyeksi ATR\n1   2  BOB     51  ...        False  resistance  proyeksi ATR\n\n[2 rows x 27 columns]"
+  ],
+  "11": [
+    [
+      null,
+      {
+        "Ticker": "TEST",
+        "Harga": 1075,
+        "Change (%)": -1.01,
+        "Value (M)": 16.66,
+        "Stoch %K": 73.2,
+        "Stoch %D": 75.8,
+        "Score": -33,
+        "Detail Signal": "DC Kemarin (H-1) | Koreksi di Uptrend (-0) | Zona overbought %K>70 (-8) | Candle hari ini belum final",
+        "_Tgl": "2026-06-12",
+        "_Final": false,
+        "_Kode": "H1",
+        "Signal": "H1",
+        "Vol x MA20": 0.7,
+        "Signal Tags": "Koreksi di Uptrend | Zona overbought %K>70",
+        "Candle Final": false,
+        "Data As Of": "2026-06-12",
+        "Avg Value 20D (M)": 12.21,
+        "ATR % Now": 2.5,
+        "Volatile Tinggi": false
+      }
+    ],
+    null,
+    "   No Type  Score  ... Candle Final    TP1 Source    TP2 Source\n0   1  BOW     41  ...        False    resistance    resistance\n1   2  BOB     80  ...        False  proyeksi ATR  proyeksi ATR\n\n[2 rows x 27 columns]"
+  ],
+  "28": [
+    [
+      {
+        "Ticker": "TEST",
+        "Harga": 1072,
+        "Change (%)": 1.01,
+        "Value (M)": 17.68,
+        "Stoch %K": 30.4,
+        "Stoch %D": 16.2,
+        "Score": 55,
+        "Detail Signal": "GC 2 Hari Lalu (H-2) | PSAR Flip Bullish <=3 candle (+20) | Reversal di Downtrend (+0) | Oversold dalam %K<20 (+15) | Candle hari ini belum final",
+        "_Tgl": "2026-06-12",
+        "_Final": false,
+        "_Kode": "H2",
+        "Signal": "H2",
+        "Vol x MA20": 0.4,
+        "Signal Tags": "PSAR Flip Bullish <=3 candle | Reversal di Downtrend | Oversold dalam %K<20",
+        "Candle Final": false,
+        "Data As Of": "2026-06-12",
+        "Avg Value 20D (M)": 12.46,
+        "ATR % Now": 2.5,
+        "Volatile Tinggi": false
+      },
+      null
+    ],
+    null,
+    "   No Type  Score  ... Candle Final  TP1 Source  TP2 Source\n0   1  BOW     42  ...        False  resistance  resistance\n1   2  BOB     44  ...        False  resistance  swing high\n\n[2 rows x 27 columns]"
+  ],
+  "381": [
+    [
+      null,
+      null
+    ],
+    {
+      "Ticker": "TEST.JK",
+      "Saham": "TEST",
+      "Pattern": "Regular Bullish Divergence Valid (GC Confirmed)",
+      "Score": 55,
+      "Status Base": "Tidak Ada Base",
+      "Value (Rp)": "Rp 3,469,455,832",
+      "Close_Price": 570.2458903892002,
+      "Change_Pct": -0.38,
+      "Tgl Kiri": "2026-05-15",
+      "Harga Kiri": "Rp 551",
+      "RSI Kiri": 13.55,
+      "Tgl Kanan": "2026-06-10",
+      "Harga Kanan": "Rp 502",
+      "RSI Kanan": 22.9,
+      "Direction": "Bullish",
+      "T2 Age": 2,
+      "Dist to T2 (%)": 13.6,
+      "Vol GC": true,
+      "Has Base": false,
+      "T2 Confirmed": true,
+      "Candle Final": false,
+      "Data As Of": "2026-06-12",
+      "Avg Value 20D (Rp)": "Rp 7,081,860,738",
+      "ATR % Now": 4.9,
+      "Volatile Tinggi": false
+    },
+    "   No Type  ...  TP1 Source                                         TP2 Source\n0   1  BOW  ...  resistance  proyeksi ATR (resistance berikutnya terlalu jauh)\n1   2  BOB  ...  resistance  proyeksi ATR (resistance berikutnya terlalu jauh)\n\n[2 rows x 27 columns]"
+  ]
+}
