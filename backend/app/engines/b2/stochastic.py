@@ -57,9 +57,11 @@ def _signals(snapshot: Snapshot, cfg: Settings) -> list[Signal]:
     if None in (d[final-1], d[final]):
         raise Gate("DATA_UNAVAILABLE", "undefined_stochastic")
     signals = []
+    rejected_liquidity = False
     # Age for EOD uses the last finalized session. Today's preview cannot erase it.
     for i in [final, final - 1, *range(final + 1, len(bars))]:
-        if i <= 0 or None in (k[i], d[i], k[i-1], d[i-1]):
+        required = max(cfg.min_final_bars, cfg.liquidity_window + 1, cfg.lookback + cfg.smooth_k + cfg.smooth_d - 1)
+        if i + 1 < required or None in (k[i], d[i], k[i-1], d[i-1]):
             continue
         change = bars[i].close - bars[i-1].close
         bull = k[i-1] <= d[i-1] and k[i] > d[i] and k[i] < cfg.golden_below and change > 0
@@ -73,7 +75,8 @@ def _signals(snapshot: Snapshot, cfg: Settings) -> list[Signal]:
                 continue
         value = turnover(bars[:i], cfg.liquidity_window)
         if value < cfg.min_median_turnover or (bars[i].finality == "final" and bars[i].volume == 0):
-            raise Gate("BLOCKED", "insufficient_cross_session_liquidity")
+            rejected_liquidity = True
+            continue
         signals.append(Signal(
             kind="GOLDEN_CROSS" if bull else "DEATH_CROSS",
             state="CONFIRMED_EOD" if i <= final else "DEVELOPING",
@@ -81,6 +84,8 @@ def _signals(snapshot: Snapshot, cfg: Settings) -> list[Signal]:
             trend=trend(bars[:i+1], bull, strength[i], cfg.min_adx), adx=strength[i],
             median_prior_turnover=value, reasons=("zone_passed", "cross_session_change_passed"),
         ))
+    if rejected_liquidity and not signals:
+        raise Gate("BLOCKED", "insufficient_cross_session_liquidity")
     return signals
 
 
