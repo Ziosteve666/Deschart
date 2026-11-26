@@ -1,22 +1,33 @@
 """Independent regular/hidden divergence events with point-in-time confirmation."""
+import os
 from datetime import date, datetime
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, ValidationError, model_validator
 
 from app.market_data.models import Record, Snapshot
 from .common import Gate, Policy, Raw, Result, Trend, evaluate, turnover
 from .indicators import adx, pivot, smooth, trend, wilder_rsi
 
-VERSION = "rsi-divergence.b2.1"
+VERSION = "rsi-divergence.b2.2"
 Kind = Literal["REGULAR_BULLISH", "HIDDEN_BULLISH", "REGULAR_BEARISH", "HIDDEN_BEARISH"]
 
 
+Period = Annotated[int, Field(strict=True, ge=2, le=256)]
+
+
+class OwnerConfig(Record):
+    """Allowlisted server-side input for a future authenticated owner editor."""
+    schema_version: Literal["rsi-owner.v1"]
+    period: Period
+
+
 class Settings(Policy):
-    period: int = Field(default=14, ge=2, le=256)
+    owner_config_version: Literal["rsi-owner.v1"] = "rsi-owner.v1"
+    period: Period = 10
     ema_period: int = Field(default=10, ge=2, le=256)
-    left: int = Field(default=2, ge=1, le=50)
-    right: int = Field(default=2, ge=1, le=50)
+    left: Literal[2] = 2
+    right: Literal[2] = 2
     min_gap: int = Field(default=5, ge=1)
     max_gap: int = Field(default=25, le=512)
     min_price_fraction: float = Field(default=.03, gt=0, lt=1)
@@ -35,6 +46,7 @@ class Settings(Policy):
 
 class Signal(Record):
     kind: Kind
+    rsi_period: int
     state: Literal["DEVELOPING", "CONFIRMED", "EXPIRED", "INVALIDATED"]
     first_pivot: date
     second_pivot: date
@@ -128,7 +140,7 @@ def _signals(snapshot: Snapshot, cfg: Settings) -> list[Signal]:
                 state, detected, state_at = _lifecycle(bars, j, final, oscillator, ema, bull, cfg)
                 boundary = j + cfg.right
                 events.append(Signal(
-                    kind=kind, state=state, first_pivot=bars[i].date, second_pivot=bars[j].date,
+                    kind=kind, rsi_period=cfg.period, state=state, first_pivot=bars[i].date, second_pivot=bars[j].date,
                     first_price=prices[i], second_price=prices[j], first_rsi=oscillator[i],
                     second_rsi=oscillator[j], pivot_confirmed_at=bars[boundary].date if boundary <= final else None,
                     detected_at=bars[detected].date if detected is not None else None,
@@ -140,5 +152,12 @@ def _signals(snapshot: Snapshot, cfg: Settings) -> list[Signal]:
     return sorted(events, key=lambda event: (event.second_pivot, event.kind))
 
 
-def analyze(snapshot: Raw, now: datetime, config: Settings = Settings()) -> Result[Signal]:
+def analyze(snapshot: Raw, now: datetime, config: Settings | None = None) -> Result[Signal]:
+    if config is None:
+        raw = os.getenv("DESCHART_RSI_CONFIG")
+        try:
+            config = Settings() if raw is None else Settings(period=OwnerConfig.model_validate_json(raw).period)
+        except ValidationError:
+            return Result[Signal](engine_version=VERSION, config_id=None, status="INVALID_INPUT",
+                                  reasons=("invalid_rsi_config",))
     return evaluate(snapshot, now, config, VERSION, Signal, lambda s: _signals(s, config))

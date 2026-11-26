@@ -11,7 +11,7 @@ from app.market_data.models import Candle, JAKARTA, Record, Snapshot, normalize
 from .common import Gate, Policy, Raw, Result, evaluate
 from .indicators import atr, pivot
 
-VERSION = "trade-planner.b2.1"
+VERSION = "trade-planner.b2.2"
 Kind = Literal["BOW", "BOB"]
 Setup = Literal["SETUP_VALID", "WAITING", "BLOCKED", "DATA_UNAVAILABLE"]
 
@@ -39,7 +39,8 @@ class SessionReference(Record):
     """Operator/exchange reference for the planned regular-board trading session."""
     ticker: str
     session: date
-    board: Literal["main", "development", "new_economy"]
+    board: Literal["main", "development", "new_economy", "acceleration", "special_monitoring"]
+    exchange_tick: int | None = Field(default=None, gt=0, strict=True)
     previous_price: int = Field(gt=0, strict=True)
     as_of: AwareDatetime
 
@@ -152,7 +153,7 @@ def _scenarios(snapshot: Snapshot, now: datetime, cfg: Settings, reference: Sess
     session = bars[-1].date + timedelta(days=1)
     while calendar_is_covered(session) and not is_trading_day(session):
         session += timedelta(days=1)
-    if not calendar_is_covered(session) or not date(2026, 10, 20) <= session <= date(2026, 12, 31):
+    if not calendar_is_covered(session):
         raise Gate("DATA_UNAVAILABLE", "session_rule_coverage")
     if reference is not None:
         try:
@@ -168,7 +169,16 @@ def _scenarios(snapshot: Snapshot, now: datetime, cfg: Settings, reference: Sess
             raise Gate("DATA_UNAVAILABLE", "reference_price_requires_reconciliation")
     if not bars[-1].close.is_integer():
         raise Gate("INVALID_INPUT", "non_integer_raw_close")
-    tick = tick_size(int(bars[-1].close))
+    standard = reference is None or reference.board in ("main", "development", "new_economy")
+    verified_edition = date(2026, 10, 20) <= session <= date(2026, 12, 31)
+    if standard and verified_edition:
+        tick = tick_size(int(bars[-1].close))
+        if reference and reference.exchange_tick not in (None, tick):
+            raise Gate("INVALID_INPUT", "inconsistent_exchange_tick")
+    elif reference is not None and reference.exchange_tick is not None:
+        tick = reference.exchange_tick
+    else:
+        raise Gate("DATA_UNAVAILABLE", "missing_exchange_tick")
     volatility = atr(bars)[-1]
     if volatility is None or not isfinite(volatility) or volatility <= 0:
         raise Gate("DATA_UNAVAILABLE", "invalid_atr")
@@ -177,6 +187,8 @@ def _scenarios(snapshot: Snapshot, now: datetime, cfg: Settings, reference: Sess
     scenarios = []
     for kind in ("BOW", "BOB"):
         scenario = _scenario(kind, bars, supports, resistances, volatility, session, tick, cfg)
+        if snapshot.candles[-1].finality == "provisional" and scenario.status == "SETUP_VALID":
+            scenario = scenario.model_copy(update={"status": "WAITING", "reasons": ("session_in_progress",)})
         if reference is None and scenario.status == "SETUP_VALID":
             scenario = scenario.model_copy(update={"status": "WAITING", "reasons": ("verify_session_reference",)})
         scenarios.append(scenario.model_copy(update={"reference": reference}))

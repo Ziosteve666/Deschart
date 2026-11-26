@@ -36,7 +36,7 @@ def smooth(values: Sequence[float | None], period: int, alpha: float) -> Series:
     return result
 
 
-def wilder_rsi(closes: Sequence[float], period: int = 14) -> Series:
+def wilder_rsi(closes: Sequence[float], period: int = 10) -> Series:
     changes = [b - a for a, b in zip(closes, closes[1:])]
     gains = smooth([max(0, d) for d in changes], period, 1 / period)
     losses = smooth([max(0, -d) for d in changes], period, 1 / period)

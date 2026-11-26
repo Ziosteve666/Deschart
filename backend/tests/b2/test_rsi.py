@@ -15,9 +15,9 @@ def waves(break_support=False):
 
 
 def test_wilder_seed_boundaries_and_recurrence():
-    assert wilder_rsi([1] * 15) == [None] * 14 + [50]
-    assert wilder_rsi(list(range(15)))[-1] == 100
-    assert wilder_rsi(list(reversed(range(15))))[-1] == 0
+    assert wilder_rsi([1] * 15, 14) == [None] * 14 + [50]
+    assert wilder_rsi(list(range(15)), 14)[-1] == 100
+    assert wilder_rsi(list(reversed(range(15))), 14)[-1] == 0
     # Three deltas +2,-1,+3 seed gain=5/3 loss=1/3. Next loss of 2 gives 10/18.
     assert wilder_rsi([10, 12, 11, 14, 12], 3) == pytest.approx([None]*3 + [100*5/6, 100*10/18])
 

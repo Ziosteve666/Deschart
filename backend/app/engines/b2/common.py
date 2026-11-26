@@ -17,6 +17,15 @@ Raw = Snapshot | dict | None
 Trend = Literal["TREND_FOLLOWING", "NEUTRAL", "COUNTERTREND", "UNKNOWN"]
 
 
+class DailyBar(Candle):
+    # Actual regular-session transaction value in rupiah from the same provider.
+    traded_value_idr: int | None = Field(default=None, ge=0, strict=True)
+
+
+class MarketSnapshot(Snapshot):
+    candles: tuple[DailyBar, ...] = Field(min_length=1, max_length=512)
+
+
 class Policy(Record):
     min_final_bars: int = Field(default=55, ge=2, le=512)
     liquidity_window: int = Field(default=20, ge=1, le=512)
@@ -27,7 +36,7 @@ class Policy(Record):
 class Result(Record, Generic[Item]):
     schema_version: Literal["b2.v1"] = "b2.v1"
     engine_version: str
-    config_id: str
+    config_id: str | None
     status: Status
     reasons: tuple[str, ...] = ()
     ticker: str | None = None
@@ -45,10 +54,13 @@ class Gate(Exception):
         super().__init__(reason)
 
 
-def turnover(bars: tuple[Candle, ...], window: int) -> float:
+def turnover(bars: tuple[DailyBar, ...], window: int) -> float:
     if len(bars) < window:
         raise Gate("DATA_UNAVAILABLE", "insufficient_liquidity_history")
-    return median(b.close * b.volume for b in bars[-window:])
+    values = [b.traded_value_idr for b in bars[-window:]]
+    if None in values:
+        raise Gate("DATA_UNAVAILABLE", "missing_traded_value")
+    return median(values)
 
 
 def check(snapshot: Snapshot, now: datetime, policy: Policy) -> None:
@@ -65,8 +77,16 @@ def check(snapshot: Snapshot, now: datetime, policy: Policy) -> None:
         raise Gate("INVALID_INPUT", "non_session_bar")
     if any(a != previous_trading_day(b) for a, b in zip(dates, dates[1:])):
         raise Gate("DATA_UNAVAILABLE", "session_gap")
+    if snapshot.adjustment == "raw" and any(
+        b.traded_value_idr is not None and not b.low * b.volume <= b.traded_value_idr <= b.high * b.volume
+        for b in bars
+    ):
+        raise Gate("INVALID_INPUT", "inconsistent_traded_value")
     if any(b.finality != "final" for b in bars[:-1]) or bars[-1].finality == "unknown":
         raise Gate("DATA_UNAVAILABLE", "unverified_finality")
+    acquired = snapshot.as_of.astimezone(JAKARTA)
+    if bars[-1].finality == "final" and dates[-1] > expected_last_candle_date(acquired):
+        raise Gate("DATA_UNAVAILABLE", "premature_finality")
     finals = bars if bars[-1].finality == "final" else bars[:-1]
     if not finals:
         raise Gate("DATA_UNAVAILABLE", "insufficient_history")
@@ -93,7 +113,7 @@ def evaluate(raw: Raw, now: datetime, policy: Policy, version: str, item_type: t
     if raw is None:
         return result_type(**meta, status="DATA_UNAVAILABLE", reasons=("missing_snapshot",))
     try:
-        snapshot = Snapshot.model_validate(raw.model_dump() if isinstance(raw, Snapshot) else raw)
+        snapshot = MarketSnapshot.model_validate(raw.model_dump() if isinstance(raw, Snapshot) else raw)
     except ValidationError as exc:
         missing = any(e["type"] == "missing" or (e["loc"] == ("candles",) and e["type"] == "too_short")
                       for e in exc.errors(include_input=False))

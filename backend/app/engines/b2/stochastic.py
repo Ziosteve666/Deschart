@@ -8,7 +8,7 @@ from app.market_data.models import Record, Snapshot
 from .common import Gate, Policy, Raw, Result, Trend, evaluate, turnover
 from .indicators import adx, sma, trend
 
-VERSION = "stochastic.b2.1"
+VERSION = "stochastic.b2.2"
 
 
 class Settings(Policy):
@@ -58,8 +58,9 @@ def _signals(snapshot: Snapshot, cfg: Settings) -> list[Signal]:
         raise Gate("DATA_UNAVAILABLE", "undefined_stochastic")
     signals = []
     rejected_liquidity = False
-    # Age for EOD uses the last finalized session. Today's preview cannot erase it.
-    for i in [final, final - 1, *range(final + 1, len(bars))]:
+    # Age is measured in observed trading sessions, including a provisional tail.
+    latest = len(bars) - 1
+    for i in range(latest - 1, latest + 1):
         required = max(cfg.min_final_bars, cfg.liquidity_window + 1, cfg.lookback + cfg.smooth_k + cfg.smooth_d - 1)
         if i + 1 < required or None in (k[i], d[i], k[i-1], d[i-1]):
             continue
@@ -80,7 +81,7 @@ def _signals(snapshot: Snapshot, cfg: Settings) -> list[Signal]:
         signals.append(Signal(
             kind="GOLDEN_CROSS" if bull else "DEATH_CROSS",
             state="CONFIRMED_EOD" if i <= final else "DEVELOPING",
-            cross_date=bars[i].date, age_sessions=max(0, final - i), k=k[i], d=d[i],
+            cross_date=bars[i].date, age_sessions=latest - i, k=k[i], d=d[i],
             trend=trend(bars[:i+1], bull, strength[i], cfg.min_adx), adx=strength[i],
             median_prior_turnover=value, reasons=("zone_passed", "cross_session_change_passed"),
         ))

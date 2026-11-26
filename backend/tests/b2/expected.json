@@ -1,0 +1,7 @@
+{
+  "description": "Hand-calculated synthetic expectations. Prices and volumes are illustrative.",
+  "stochastic": {"kind": "GOLDEN_CROSS", "age_sessions": 0, "k": 25.2, "d": 25.04, "state": "CONFIRMED_EOD"},
+  "rsi10_seed": {"closes": [100,102,101,104,102,105,104,106,105,107,104,105], "first_index": 10, "seed": 60, "next": 62.10526315789474},
+  "bow": {"status": "SETUP_VALID", "entry": 1005, "stop": 975, "target": 1080, "target2": 1160, "gross_rr": 2.5},
+  "bob": {"status": "SETUP_VALID", "entry": 1085, "stop": 1055, "target": 1160, "target2": null, "gross_rr": 2.5}
+}
