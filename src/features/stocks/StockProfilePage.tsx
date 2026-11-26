@@ -294,6 +294,7 @@ export function StockProfilePage() {
           {analysis && !last ? <GlassPanel className="p-5 text-sm text-[#355674]">
             {analysis.views.stochastic.notice ?? 'Data perdagangan belum lengkap.'}
           </GlassPanel> : <StockChartPanel
+            key={ticker}
             ticker={ticker}
             candles={candles}
             backend={analysis ? { mode: analysis.mode, rsiPeriod: analysis.rsi_period,
@@ -326,7 +327,7 @@ export function StockProfilePage() {
                 onToggleOverlays={() => setShowTradeOverlays((v) => !v)}
               />
             )}
-            {activeTab === 'notes' && <NotesTab ticker={ticker} />}
+            {activeTab === 'notes' && <NotesTab key={ticker} ticker={ticker} />}
           </div>
         )}
       </div>

@@ -28,6 +28,8 @@ import {
   formatRemainingDurationId,
 } from '../../lib/membership';
 import type { DemoPresetAccountKey } from '../../services/contracts';
+import { b4Enabled } from '../../services/b4/client';
+import { importLegacyResearch } from '../../services/b4/research';
 import { clearResearchLocalData } from '../../services/demo/storage';
 
 export function AccountPage() {
@@ -43,11 +45,14 @@ export function AccountPage() {
     serviceError,
     refreshMembership,
   } = useMembership();
-  const { preferences, updatePreferences, resetPreferences } = usePreferences();
+  const { preferences, updatePreferences, resetPreferences, refreshPreferences, preferencesError } = usePreferences();
   const { refreshFromStorage } = useWatchlist();
 
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
   const [confirmResetData, setConfirmResetData] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [confirmImport, setConfirmImport] = useState(false);
+  const [importStatus, setImportStatus] = useState('');
   const [switchingRole, setSwitchingRole] = useState(false);
 
   const showSaved = (msg: string) => {
@@ -55,7 +60,7 @@ export function AccountPage() {
     window.setTimeout(() => setSaveFeedback(null), 2600);
   };
 
-  const handleTogglePref = (
+  const handleTogglePref = async (
     key:
       | 'compactMode'
       | 'showMa20ByDefault'
@@ -65,18 +70,26 @@ export function AccountPage() {
       | 'showStochasticByDefault'
       | 'showTradeOverlaysByDefault'
   ) => {
-    updatePreferences({ [key]: !preferences[key] });
-    showSaved('Preferensi tersimpan di penyimpanan lokal browser.');
+    try {
+      await updatePreferences({ [key]: !preferences[key] });
+      showSaved(b4Enabled ? 'Preferensi tersimpan di akun.' : 'Preferensi tersimpan di penyimpanan lokal browser.');
+    } catch (err) {
+      showSaved(err instanceof Error ? err.message : 'Preferensi belum tersimpan.');
+    }
   };
 
-  const handleResetDefaults = () => {
-    resetPreferences();
-    showSaved('Preferensi dikembalikan ke pengaturan bawaan.');
+  const handleResetDefaults = async () => {
+    try {
+      await resetPreferences();
+      showSaved('Preferensi dikembalikan ke pengaturan bawaan.');
+    } catch (err) {
+      showSaved(err instanceof Error ? err.message : 'Preferensi belum tersimpan.');
+    }
   };
 
   const handleClearDemoData = () => {
     clearResearchLocalData();
-    resetPreferences();
+    void resetPreferences();
     refreshFromStorage();
     setConfirmResetData(false);
     showSaved(
@@ -85,12 +98,16 @@ export function AccountPage() {
   };
 
   const handleLogout = async () => {
-    await logout();
-    navigate('/', { replace: true });
+    try {
+      await logout();
+      navigate('/', { replace: true });
+    } catch (err) {
+      showSaved(err instanceof Error ? err.message : 'Belum berhasil keluar.');
+    }
   };
 
   const handleSwitchDemoPreset = async (preset: DemoPresetAccountKey) => {
-    if (!import.meta.env.DEV || switchingRole) return;
+    if (b4Enabled || !import.meta.env.DEV || switchingRole) return;
     setSwitchingRole(true);
     try {
       const next = await loginDemoPreset(preset);
@@ -100,6 +117,24 @@ export function AccountPage() {
       showSaved(err instanceof Error ? err.message : 'Gagal mengganti peran demo.');
     } finally {
       setSwitchingRole(false);
+    }
+  };
+
+  const handleImport = async () => {
+    if (!confirmImport || !session || importing) return;
+    setImporting(true);
+    setImportStatus('');
+    try {
+      const result = await importLegacyResearch(session.user.id);
+      setImportStatus(result.found ? `${result.inserted} entri disalin. ${result.found - result.inserted} entri sudah ada di akun.`
+        : 'Tidak ada data lama yang bisa disalin.');
+      setConfirmImport(false);
+      refreshFromStorage();
+      await refreshPreferences().catch(() => {});
+    } catch (err) {
+      setImportStatus(err instanceof Error ? err.message : 'Impor belum berhasil.');
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -390,7 +425,7 @@ export function AccountPage() {
       </GlassPanel>
 
       {/* Development-Only Demo Role Switcher (Tree-shaken out of production builds) */}
-      {import.meta.env.DEV && (
+      {!b4Enabled && import.meta.env.DEV && (
         <GlassPanel className="p-5 sm:p-6 space-y-3 border border-[#4A7296]/35 bg-[#EDF4FA]/85">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -559,9 +594,13 @@ export function AccountPage() {
                 key={sc}
                 type="button"
                 disabled={!hasMemberAccess}
-                onClick={() => {
-                  updatePreferences({ defaultPlannerScenario: sc });
-                  showSaved(`Skenario bawaan diubah ke ${sc}.`);
+                onClick={async () => {
+                  try {
+                    await updatePreferences({ defaultPlannerScenario: sc });
+                    showSaved(`Skenario bawaan diubah ke ${sc}.`);
+                  } catch (err) {
+                    showSaved(err instanceof Error ? err.message : 'Preferensi belum tersimpan.');
+                  }
                 }}
                 className={cn(
                   'rounded-lg px-3.5 py-1.5 text-xs font-semibold disabled:opacity-50',
@@ -577,8 +616,26 @@ export function AccountPage() {
         </div>
       </GlassPanel>
 
-      {/* Local Demo Data */}
-      <GlassPanel className="p-5 sm:p-6 space-y-4">
+      {preferencesError && <p role="alert" className="text-sm text-[#9B3B45]">{preferencesError}</p>}
+
+      {b4Enabled ? (
+        <GlassPanel className="p-5 sm:p-6 space-y-4">
+          <h2 className="text-base font-bold text-[#223042]">Salin Data Riset dari Browser</h2>
+          <p className="text-sm text-[#4E6178]">
+            Salin watchlist, preferensi, catatan, dan gambar lama ke {session?.user.email}. Entri yang sudah tersimpan di akun akan dilewati.
+          </p>
+          <label className="flex items-start gap-2 text-sm text-[#355674]">
+            <input type="checkbox" checked={confirmImport} disabled={importing}
+              onChange={(event) => setConfirmImport(event.target.checked)} />
+            Data lama di browser ini milik saya dan boleh disalin ke akun tersebut.
+          </label>
+          <button type="button" disabled={!confirmImport || importing} onClick={() => void handleImport()}
+            className="rounded-xl bg-[#4A7296] px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-50">
+            {importing ? 'Menyalin...' : 'Salin Data Browser'}
+          </button>
+          {importStatus && <p role="status" className="text-sm text-[#355674]">{importStatus}</p>}
+        </GlassPanel>
+      ) : <GlassPanel className="p-5 sm:p-6 space-y-4">
         <h2 className="text-base font-bold text-[#223042]">Local Demo Data</h2>
         <RiskDisclaimerBox title="Penyimpanan Lokal Browser">
           Watchlist, catatan saham, gambar chart, dan status notifikasi hanya tersimpan di browser ini. Membersihkan data riset lokal tidak mereset masa trial atau status keanggotaan demo Anda.
@@ -620,7 +677,7 @@ export function AccountPage() {
             </div>
           </div>
         )}
-      </GlassPanel>
+      </GlassPanel>}
 
       {/* Account Logout */}
       <GlassPanel className="p-5 sm:p-6 flex flex-wrap items-center justify-between gap-3">

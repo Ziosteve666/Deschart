@@ -27,3 +27,7 @@
 - Free, Trial, VIP Aktif, kedaluwarsa, dan ditangguhkan berasal dari Supabase dan waktu server. Trial 72 jam diklaim sekali per akun dengan email terkonfirmasi. Akun baru mulai dari Free. Penetapan VIP hanya melalui operator yang berwenang.
 - Pembayaran dan voucher B4 tidak tersedia. Riset, akun dan pengaturan memakai pemeriksaan sesuai tahap integrasi masing-masing.
 - Migrasi `20261126225259` diterapkan di Supabase. PostgreSQL 17 lokal menguji durasi, klaim ulang, penolakan akun belum terverifikasi, isolasi akun, serta penolakan perubahan admin. Pemeriksaan hosted mengonfirmasi RLS aktif, hak baca hanya untuk role authenticated dan hak tulis entitlement ditolak. Dua belas kebijakan B3 masih tercatat.
+
+## CP3 · Data riset pribadi
+- Watchlist, pilihan pengaturan, catatan per saham, dan gambar grafik memakai Supabase pada mode B4. Impor browser memerlukan persetujuan di halaman Akun dan tidak menimpa entri server.
+- Migrasi `20261126225747` diterapkan. PostgreSQL lokal menguji pencegahan baca/tulis/hapus lintas akun, batas catatan, penggabungan perubahan preferensi dan impor tanpa overwrite. Pemeriksaan hosted mengonfirmasi empat kebijakan pemilik, RLS aktif, dan akses anonim ditolak.

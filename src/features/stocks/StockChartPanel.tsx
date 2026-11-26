@@ -26,6 +26,9 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { DemoBadge, GlassPanel } from '../../components/glass/GlassPrimitives';
+import { useAuth } from '../../context/AuthContext';
+import { b4Enabled } from '../../services/b4/client';
+import { getDrawings, saveDrawings } from '../../services/b4/research';
 import { usePreferences } from '../../context/PreferencesContext';
 import { cn, formatIdr } from '../../lib/formatters';
 import { services } from '../../services';
@@ -195,6 +198,8 @@ export function StockChartPanel({
   backend?: { mode: StockAnalysis['mode']; rsiPeriod: number; markers: StockAnalysis['markers'] };
 }) {
   const { preferences } = usePreferences();
+  const { session } = useAuth();
+  const userId = session?.user.id;
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<Chart | null>(null);
@@ -205,6 +210,8 @@ export function StockChartPanel({
   const [showRsi, setShowRsi] = useState(preferences.showRsiByDefault);
   const [showStoch, setShowStoch] = useState(preferences.showStochasticByDefault);
 
+  const [drawingsReady, setDrawingsReady] = useState(!b4Enabled);
+  const [loadedDrawings, setLoadedDrawings] = useState<SavedChartDrawing[]>([]);
   const [activeTool, setActiveTool] = useState<'select' | DrawingToolType>('select');
   const [drawings, setDrawings] = useState<SavedChartDrawing[]>([]);
   const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
@@ -223,22 +230,34 @@ export function StockChartPanel({
   const tickerRef = useRef(ticker);
   tickerRef.current = ticker;
 
-  // Load saved drawings whenever ticker changes
   useEffect(() => {
-    const res = services.drawings.getByTicker(ticker);
-    setDrawings(res.drawings);
-    setSelectedDrawingId(null);
-    setHasUnsavedDrawings(false);
-    setConfirmClearOpen(false);
-    setActiveTool('select');
-    if (res.error) {
-      setSaveState('error');
-      setSaveMessage(res.error);
-    } else {
-      setSaveState('idle');
-      setSaveMessage(res.drawings.length > 0 ? `${res.drawings.length} gambar tersimpan lokal` : null);
+    let active = true;
+    setDrawingsReady(false);
+    async function load() {
+      try {
+        let items;
+        if (b4Enabled) {
+          if (!userId) return;
+          items = await getDrawings(userId, ticker);
+        } else {
+          const result = services.drawings.getByTicker(ticker);
+          if (result.error) throw new Error(result.error);
+          items = result.drawings;
+        }
+        if (!active) return;
+        setDrawings(items);
+        setLoadedDrawings(items);
+        setDrawingsReady(true);
+        setSaveMessage(items.length ? `${items.length} gambar tersimpan${b4Enabled ? ' di akun' : ' lokal'}` : null);
+      } catch (err) {
+        if (!active) return;
+        setSaveState('error');
+        setSaveMessage(err instanceof Error ? err.message : 'Gambar belum dapat dimuat.');
+      }
     }
-  }, [ticker]);
+    void load();
+    return () => { active = false; };
+  }, [ticker, userId]);
 
   // Sync selected drawing edit inputs
   useEffect(() => {
@@ -414,9 +433,13 @@ export function StockChartPanel({
     chart.setBarSpace(9);
     chart.scrollToRealTime(0);
 
-    // Re-hydrate persisted user drawings for this ticker
+  }, [ticker, candles, attachOverlayCallbacks]);
+
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || !drawingsReady) return;
     chart.removeOverlay({ groupId: 'user_drawings' });
-    const persisted = services.drawings.getByTicker(ticker).drawings;
+    const persisted = drawingsRef.current;
     persisted.forEach((drawing) => {
       const cbs = attachOverlayCallbacks(drawing.id);
       chart.createOverlay({
@@ -438,7 +461,7 @@ export function StockChartPanel({
         ...cbs,
       });
     });
-  }, [ticker, candles, attachOverlayCallbacks]);
+  }, [ticker, candles, attachOverlayCallbacks, drawingsReady, loadedDrawings]);
 
   // Synchronize Indicators
   useEffect(() => {
@@ -632,6 +655,7 @@ export function StockChartPanel({
 
   // Activate interactive drawing mode on chart canvas
   const startDrawingTool = (tool: DrawingToolType) => {
+    if (!drawingsReady || saveState === 'saving') return;
     const chart = chartRef.current;
     if (!chart) return;
 
@@ -688,21 +712,31 @@ export function StockChartPanel({
     });
   };
 
-  const handleSaveDrawings = () => {
+  const persistDrawings = async (items: SavedChartDrawing[]) => {
+    if (!drawingsReady || saveState === 'saving') return false;
+    const before = drawingsRef.current;
     setSaveState('saving');
-    const res = services.drawings.saveByTicker(ticker, drawingsRef.current);
-    if (res.ok) {
+    try {
+      if (b4Enabled) {
+        if (!userId) throw new Error('Silakan masuk kembali.');
+        await saveDrawings(userId, ticker, items);
+      } else {
+        const result = services.drawings.saveByTicker(ticker, items);
+        if (!result.ok) throw new Error(result.error ?? 'Gagal menyimpan gambar.');
+      }
+      if (before !== drawingsRef.current) {
+        setSaveState('idle');
+        setSaveMessage('Ada perubahan baru. Simpan lagi untuk memperbarui gambar.');
+        return false;
+      }
       setHasUnsavedDrawings(false);
       setSaveState('saved');
-      const nowLabel = new Date().toLocaleTimeString('id-ID', {
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      });
-      setSaveMessage(`Tersimpan lokal · ${nowLabel} WIB`);
-    } else {
+      setSaveMessage(b4Enabled ? 'Gambar tersimpan di akun.' : 'Gambar tersimpan lokal.');
+      return true;
+    } catch (err) {
       setSaveState('error');
-      setSaveMessage(res.error || 'Gagal menyimpan gambar.');
+      setSaveMessage(err instanceof Error ? err.message : 'Gagal menyimpan gambar.');
+      return false;
     }
   };
 
@@ -755,17 +789,13 @@ export function StockChartPanel({
     setSaveMessage('Gambar dihapus dari kanvas — klik Simpan Gambar untuk memperbarui.');
   };
 
-  const handleClearAllDrawings = () => {
+  const handleClearAllDrawings = async () => {
+    if (!await persistDrawings([])) return;
     chartRef.current?.removeOverlay({ groupId: 'user_drawings' });
     setDrawings([]);
     setSelectedDrawingId(null);
     setConfirmClearOpen(false);
-    const res = services.drawings.saveByTicker(ticker, []);
-    if (res.ok) {
-      setHasUnsavedDrawings(false);
-      setSaveState('saved');
-      setSaveMessage('Semua gambar untuk ticker ini telah dihapus.');
-    }
+    setSaveMessage('Semua gambar untuk ticker ini telah dihapus.');
   };
 
   const handleZoom = (scale: number) => {
@@ -890,6 +920,7 @@ export function StockChartPanel({
             </button>
             <button
               type="button"
+              disabled={!drawingsReady || saveState === 'saving'}
               onClick={() => startDrawingTool('horizontalStraightLine')}
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap',
@@ -903,6 +934,7 @@ export function StockChartPanel({
             </button>
             <button
               type="button"
+              disabled={!drawingsReady || saveState === 'saving'}
               onClick={() => startDrawingTool('segment')}
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap',
@@ -916,6 +948,7 @@ export function StockChartPanel({
             </button>
             <button
               type="button"
+              disabled={!drawingsReady || saveState === 'saving'}
               onClick={() => startDrawingTool('priceZoneRect')}
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap',
@@ -953,7 +986,8 @@ export function StockChartPanel({
 
             <button
               type="button"
-              onClick={handleSaveDrawings}
+              disabled={!drawingsReady || saveState === 'saving'}
+              onClick={() => void persistDrawings(drawingsRef.current)}
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap',
                 hasUnsavedDrawings
@@ -1087,7 +1121,8 @@ export function StockChartPanel({
               </button>
               <button
                 type="button"
-                onClick={handleClearAllDrawings}
+                disabled={!drawingsReady || saveState === 'saving'}
+                onClick={() => void handleClearAllDrawings()}
                 className="rounded-lg bg-[#C85D68] px-3 py-1.5 font-semibold text-white hover:bg-[#A64852]"
               >
                 Ya, Hapus Semua

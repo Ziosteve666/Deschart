@@ -9,10 +9,11 @@ import { AdminRoute } from './components/layout/AdminRoute';
 import { AppShell } from './components/layout/AppShell';
 import { MemberAccessRoute } from './components/layout/MemberAccessRoute';
 import { ProtectedRoute } from './components/layout/ProtectedRoute';
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import { MembershipProvider } from './context/MembershipContext';
 import { PreferencesProvider } from './context/PreferencesContext';
 import { ScanProvider } from './context/ScanContext';
+import { b4Enabled } from './services/b4/client';
 import { WatchlistProvider } from './context/WatchlistContext';
 import { AccountPage } from './features/account/AccountPage';
 import { CorporateActionsPage } from './features/corporate-actions/CorporateActionsPage';
@@ -50,14 +51,24 @@ function ProtectedMemberResearch({ children }: { children: React.ReactNode }) {
   );
 }
 
+function ResearchProviders({ children }: { children: React.ReactNode }) {
+  const { session, isAuthenticated } = useAuth();
+  const account = b4Enabled && isAuthenticated ? session?.user.id : undefined;
+  return (
+    <PreferencesProvider key={account ?? 'guest'}>
+      <WatchlistProvider>
+        <ScanProvider>{children}</ScanProvider>
+      </WatchlistProvider>
+    </PreferencesProvider>
+  );
+}
+
 export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
         <MembershipProvider>
-          <PreferencesProvider>
-            <WatchlistProvider>
-              <ScanProvider>
+          <ResearchProviders>
                 <Routes>
                   {/* Public Routes */}
                   <Route path="/" element={<LandingPage />} />
@@ -157,9 +168,7 @@ export default function App() {
                   {/* Fallback */}
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>
-              </ScanProvider>
-            </WatchlistProvider>
-          </PreferencesProvider>
+          </ResearchProviders>
         </MembershipProvider>
       </AuthProvider>
     </BrowserRouter>

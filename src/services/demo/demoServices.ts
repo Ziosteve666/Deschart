@@ -509,3 +509,36 @@ export const demoPreferencesRepository: PreferencesRepository = {
     return fresh;
   },
 };
+
+/** Reads legacy research only when the account owner requests an import. */
+export function legacyResearchEntries() {
+  const rows: { kind: string; ticker: string; payload: unknown }[] = [];
+  const watchlist = demoWatchlistRepository.list();
+  if (watchlist.storageError) throw new Error(watchlist.storageError);
+  for (const ticker of new Set(watchlist.entries.map((entry) => entry?.ticker?.toUpperCase()))) {
+    if (ticker) rows.push({ kind: 'watchlist', ticker, payload: {} });
+  }
+
+  const preferences = safeReadStorage<UserPreferences | null>(PREFS_STORAGE_KEY, null);
+  if (preferences.error) throw new Error(preferences.error);
+  if (preferences.value) {
+    const { updatedAt: _timestamp, ...settings } = preferences.value;
+    rows.push({ kind: 'preferences', ticker: '', payload: settings });
+  }
+
+  for (const key of Object.keys(window.localStorage)) {
+    if (key.startsWith(NOTES_KEY_PREFIX)) {
+      const ticker = key.slice(NOTES_KEY_PREFIX.length);
+      const { note, error } = demoNotesRepository.getByTicker(ticker);
+      if (error) throw new Error(error);
+      if (note?.content) rows.push({ kind: 'note', ticker, payload: note.content });
+    } else if (key.startsWith(DRAWINGS_KEY_PREFIX)) {
+      const ticker = key.slice(DRAWINGS_KEY_PREFIX.length);
+      const { drawings, error } = demoChartDrawingRepository.getByTicker(ticker);
+      if (error) throw new Error(error);
+      if (drawings.length) rows.push({ kind: 'drawing', ticker, payload: drawings });
+    }
+  }
+  // A deterministic lock order keeps concurrent imports of one account safe.
+  return rows.sort((a, b) => a.kind.localeCompare(b.kind) || a.ticker.localeCompare(b.ticker));
+}
