@@ -23,6 +23,8 @@ export PATH="$workdir/$release:$PATH"
 export UV_PYTHON_INSTALL_DIR="$PWD/backend/.render-python"
 # Render can inject UV_NO_MANAGED_PYTHON; it conflicts with the managed interpreter choice.
 unset UV_NO_MANAGED_PYTHON
+# Render disables managed Python downloads by default; allow the pinned interpreter.
+export UV_PYTHON_DOWNLOADS=automatic
 export UV_PYTHON_PREFERENCE=only-managed
 export UV_LINK_MODE=copy
 export DESCHART_PYTHON_VERSION=3.12.14
