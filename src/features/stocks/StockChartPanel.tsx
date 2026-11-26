@@ -210,6 +210,15 @@ export function StockChartPanel({
   const [showRsi, setShowRsi] = useState(preferences.showRsiByDefault);
   const [showStoch, setShowStoch] = useState(preferences.showStochasticByDefault);
 
+  useEffect(() => {
+    if (!b4Enabled) return;
+    setShowMa20(preferences.showMa20ByDefault);
+    setShowMa50(preferences.showMa50ByDefault);
+    setShowVol(preferences.showVolumeByDefault);
+    setShowRsi(preferences.showRsiByDefault);
+    setShowStoch(preferences.showStochasticByDefault);
+  }, [preferences]);
+
   const [drawingsReady, setDrawingsReady] = useState(!b4Enabled);
   const [loadedDrawings, setLoadedDrawings] = useState<SavedChartDrawing[]>([]);
   const [activeTool, setActiveTool] = useState<'select' | DrawingToolType>('select');
@@ -253,6 +262,7 @@ export function StockChartPanel({
         if (!active) return;
         setSaveState('error');
         setSaveMessage(err instanceof Error ? err.message : 'Gambar belum dapat dimuat.');
+        if (!b4Enabled) setDrawingsReady(true);
       }
     }
     void load();

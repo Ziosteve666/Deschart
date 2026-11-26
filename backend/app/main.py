@@ -79,7 +79,7 @@ def create_app(dist: Path = DIST, *, auth_transport=None) -> FastAPI:
                 response.headers["Cache-Control"] = "no-store"
             return response
 
-    app.include_router(create_router(uat=configure_uat(app), accounts=accounts))
+    app.include_router(create_router(uat=configure_uat(app, account_auth=accounts is not None), accounts=accounts))
 
     @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     async def frontend(path: str, request: Request):

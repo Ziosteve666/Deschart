@@ -89,6 +89,8 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
     async def lifespan(_app):
         if uat:
             await to_thread.run_sync(verify_database, dsn)
+            if accounts and not await to_thread.run_sync(store.current_rsi_settings):
+                raise RuntimeError("B4 requires an initial RSI revision")
         async with create_task_group() as group:
             if coordinator:
                 if accounts:

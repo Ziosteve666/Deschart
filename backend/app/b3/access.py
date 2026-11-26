@@ -12,7 +12,7 @@ def enabled(name: str) -> bool:
     return value == "1"
 
 
-def configure_uat(app: FastAPI) -> bool:
+def configure_uat(app: FastAPI, *, account_auth=False) -> bool:
     uat = enabled("DESCHART_B3_UAT")
     source = os.getenv("DESCHART_B3_PROVIDER")
     if source == "fixture" and os.getenv("RENDER") == "true" and not uat:
@@ -23,6 +23,9 @@ def configure_uat(app: FastAPI) -> bool:
         raise RuntimeError("Hosted UAT requires fixture B3 data and the legacy provider disabled")
     if not os.getenv("DESCHART_B3_DATABASE_URL", "").strip():
         raise RuntimeError("Hosted UAT requires DESCHART_B3_DATABASE_URL")
+
+    if account_auth:
+        return True
 
     password, scan_token = (
         os.getenv(name, "") for name in ("DESCHART_B3_UAT_PASSWORD", "DESCHART_B3_SCAN_TOKEN")

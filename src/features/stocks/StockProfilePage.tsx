@@ -27,6 +27,7 @@ import type {
   TradeScenarioType,
   TradeScenarioStatus,
 } from '../../types/domain';
+import { b4Enabled } from '../../services/b4/client';
 import { NotesTab } from './NotesTab';
 import { SignalsTab } from './SignalsTab';
 import { StockChartPanel } from './StockChartPanel';
@@ -80,6 +81,12 @@ export function StockProfilePage() {
   const [showTradeOverlays, setShowTradeOverlays] = useState<boolean>(
     preferences.showTradeOverlaysByDefault
   );
+
+  useEffect(() => {
+    if (!b4Enabled) return;
+    setSelectedScenario(preferences.defaultPlannerScenario);
+    setShowTradeOverlays(preferences.showTradeOverlaysByDefault);
+  }, [preferences]);
 
   useEffect(() => {
     const controller = new AbortController();

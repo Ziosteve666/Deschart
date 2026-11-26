@@ -67,6 +67,8 @@ class Accounts:
     def identity(self, authorization):
         result = self.request("GET", "/auth/v1/user", authorization)
         try:
+            if result.get("is_anonymous") is True:
+                raise HTTPException(403, "Gunakan akun DESCHART yang terdaftar.")
             return UUID(result["id"])
         except (ValueError, KeyError, TypeError, AttributeError):
             raise HTTPException(503, "Identitas akun belum dapat diverifikasi.") from None

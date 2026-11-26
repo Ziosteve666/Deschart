@@ -50,3 +50,14 @@
 - Manual Scan B4 mencoba memulihkan job yang tertunda dengan lease PostgreSQL. Log mencatat status akhir, sesi, jumlah hasil dan kategori gangguan tanpa token, DSN atau identitas akun.
 - Profil meneruskan jeda `Retry-After` ketika penyedia membatasi permintaan. Penjadwal punya rute status tersendiri yang memerlukan token Auto EOD dan hanya membuka job Auto EOD.
 - Auto EOD tetap mati. Uji file/HTTPS terkontrol dan fixture lokal mencakup finalitas, rate limit, retry dan otorisasi penjadwal. Feed berlisensi, bukti hak pakai, kalender dan aturan perdagangan yang mutakhir, serta SLA vendor masih diperlukan.
+
+## CP8 · Bukti verifikasi
+- Pytest dengan PostgreSQL 17 terpisah dan TLS: **79 lulus, 0 gagal, 0 dilewati**. Termasuk regresi B2/B3, akses Manual Scan, arsip privat, dan perubahan RSI dengan arsip lama tetap RSI10.
+- Tiga skrip SQL pada folder ini lulus dengan rollback. Verifikasi hosted mencocokkan nomor migrasi, RLS, grant dan pembatasan fungsi. Security Advisor melaporkan dua peringatan pada fungsi bawaan `public.rls_auto_enable()`. Katalog PostgreSQL mengonfirmasi fungsi tersebut bertipe `event_trigger` dan terpasang sebagai event trigger.
+- Playwright dengan Chromium, GoTrue, PostgREST dan Mailpit lokal lulus untuk pendaftaran dan konfirmasi email, login/logout, reset PKCE, trial, pemisahan dua akun, Watchlist, catatan, preferensi, gambar KLineChart, impor berulang, Manual Scan, profil, dan admin RSI. Desktop dan mobile diperiksa. UI demo B3 juga diuji pada browser mobile dengan jalur token scan lama.
+- TypeScript, build B3/B4, startup bergaya Render dengan role PostgreSQL khusus dan pemeriksaan bundle memakai nilai pembanding untuk DSN serta token lulus. Build melaporkan peringatan ukuran chunk dan konfigurasi Vite. Pytest melaporkan satu peringatan deprecasi TestClient.
+- Hosted B4 belum diperiksa. Percobaan HTTP langsung untuk hosted B3 mendapat 403 dari runner. Render melaporkan deployment B3 berstatus live.
+
+## CP9 · Handoff
+- Checkpoint di-commit dan dikirim ke `feat/deschart-b4-master-integration`. Persiapan, smoke test hosted, rollback dan ketergantungan tersedia di [panduan UAT B4](hosted-uat.md).
+- Mode B4 masih memerlukan persetujuan deploy, konfigurasi serta verifikasi Auth/email di origin hosted, dan penetapan akun uji. Auto EOD, pembayaran dan katalog data resmi masih menunggu kesiapan masing-masing.

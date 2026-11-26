@@ -103,13 +103,28 @@ function orderStatusLabel(status: CheckoutOrderStatus): {
 export function CheckoutPage() {
   if (!b4Enabled) return <DemoCheckoutPage />;
   return (
-    <GlassPanel strong className="mx-auto max-w-2xl space-y-4 p-6 sm:p-8">
-      <h1 className="text-2xl font-bold text-[#223042]">Checkout Keanggotaan VIP</h1>
-      <p className="text-sm text-[#4E6178]">Pembayaran VIP belum tersedia.</p>
-      <Link to="/membership" className="inline-flex rounded-xl bg-[#4A7296] px-4 py-2.5 text-sm font-semibold text-white">
-        Kembali ke Keanggotaan
-      </Link>
-    </GlassPanel>
+    <div className="mx-auto max-w-5xl space-y-5">
+      <header className="flex items-center gap-3">
+        <Link to="/membership" aria-label="Kembali ke paket VIP"
+          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#C8D8E8] bg-white/80 text-[#355674]">
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+        </Link>
+        <h1 className="text-2xl font-bold tracking-tight text-[#223042]">Checkout Keanggotaan VIP</h1>
+      </header>
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <GlassPanel className="space-y-3 p-5 lg:col-span-7">
+          <h2 className="font-bold text-[#223042]">Metode Pembayaran</h2>
+          <p className="text-sm text-[#4E6178]">Pembayaran dan penukaran voucher VIP belum tersedia.</p>
+        </GlassPanel>
+        <GlassPanel strong className="space-y-3 p-5 lg:col-span-5">
+          <h2 className="font-bold text-[#223042]">Ringkasan Pembayaran</h2>
+          <p className="text-sm text-[#4E6178]">Belum ada tagihan.</p>
+          <Link to="/membership" className="inline-flex rounded-xl bg-[#4A7296] px-4 py-2.5 text-sm font-semibold text-white">
+            Kembali ke Keanggotaan
+          </Link>
+        </GlassPanel>
+      </div>
+    </div>
   );
 }
 

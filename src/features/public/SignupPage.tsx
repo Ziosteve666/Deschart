@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { AlertCircle, CheckCircle2, Clock } from 'lucide-react';
 import { DemoBadge, GlassPanel } from '../../components/glass/GlassPrimitives';
@@ -17,6 +17,12 @@ export function SignupPage() {
   const [demoNotice, setDemoNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  useEffect(() => {
+    if (b4Enabled || !isAuthenticated || !demoNotice) return;
+    const timer = window.setTimeout(() => navigate('/home', { replace: true }), 900);
+    return () => window.clearTimeout(timer);
+  }, [demoNotice, isAuthenticated, navigate]);
+
   if (isAuthenticated && !demoNotice) {
     return <Navigate to="/home" replace />;
   }
@@ -29,7 +35,7 @@ export function SignupPage() {
     try {
       const res = await signup(name, email, password);
       setDemoNotice(res.message);
-      if (res.session) navigate('/home', { replace: true });
+      if (b4Enabled && res.session) navigate('/home', { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Validasi pendaftaran gagal.');
     } finally {

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { ShieldAlert } from 'lucide-react';
+import { b4Enabled } from '../../services/b4/client';
 import { useMembership } from '../../context/MembershipContext';
 import { GlassPanel, RiskDisclaimerBox } from '../glass/GlassPrimitives';
 
@@ -30,9 +31,9 @@ export function AdminRoute({ children }: { children: React.ReactNode }) {
               Halaman <span className="font-mono">/headquarter</span> hanya dapat diakses oleh akun dengan peran administrator developer yang terverifikasi. Keanggotaan VIP reguler tidak memberikan akses ke area ini.
             </p>
           </div>
-          <RiskDisclaimerBox title="Catatan Arsitektur Keamanan" variant="warning">
+          {!b4Enabled && <RiskDisclaimerBox title="Catatan Arsitektur Keamanan" variant="warning">
             Pada versi prototype frontend ini, otorisasi diperiksa melalui peran sesi demo. Sebelum rilis produksi, seluruh endpoint admin dan tabel sensitif wajib dilindungi otorisasi server-side dan RLS Supabase.
-          </RiskDisclaimerBox>
+          </RiskDisclaimerBox>}
           <div className="pt-1">
             <Link
               to="/home"

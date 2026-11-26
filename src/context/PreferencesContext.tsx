@@ -12,6 +12,7 @@ interface PreferencesContextValue {
   resetPreferences: () => Promise<void>;
   refreshPreferences: () => Promise<void>;
   preferencesError: string | null;
+  preferencesReady: boolean;
 }
 
 const PreferencesContext = createContext<PreferencesContextValue | null>(null);
@@ -22,6 +23,7 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
   const [preferences, setPreferences] = useState<UserPreferences>(() =>
     b4Enabled ? DEFAULT_USER_PREFERENCES : services.preferences.get()
   );
+  const [preferencesReady, setPreferencesReady] = useState(!b4Enabled);
   const [preferencesError, setPreferencesError] = useState<string | null>(null);
   const queue = useRef(Promise.resolve());
   const current = useRef(preferences);
@@ -31,6 +33,7 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
       const next = await load();
       current.current = next;
       setPreferences(next);
+      setPreferencesReady(true);
       setPreferencesError(null);
     });
     queue.current = work.catch((err: unknown) => {
@@ -57,7 +60,7 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
   const resetPreferences = useCallback(() => updatePreferences(DEFAULT_USER_PREFERENCES), [updatePreferences]);
 
   return (
-    <PreferencesContext.Provider value={{ preferences, updatePreferences, resetPreferences, refreshPreferences, preferencesError }}>
+    <PreferencesContext.Provider value={{ preferences, updatePreferences, resetPreferences, refreshPreferences, preferencesError, preferencesReady }}>
       {children}
     </PreferencesContext.Provider>
   );

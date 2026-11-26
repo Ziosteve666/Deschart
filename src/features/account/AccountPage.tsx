@@ -45,7 +45,7 @@ export function AccountPage() {
     serviceError,
     refreshMembership,
   } = useMembership();
-  const { preferences, updatePreferences, resetPreferences, refreshPreferences, preferencesError } = usePreferences();
+  const { preferences, updatePreferences, resetPreferences, refreshPreferences, preferencesError, preferencesReady } = usePreferences();
   const { refreshFromStorage } = useWatchlist();
 
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
@@ -146,7 +146,7 @@ export function AccountPage() {
       case 'DEMO_PRESET':
         return 'Preset QA Demo';
       default:
-        return 'Email & Kata Sandi (Demo)';
+        return b4Enabled ? 'Email & Kata Sandi' : 'Email & Kata Sandi (Demo)';
     }
   })();
 
@@ -188,19 +188,19 @@ export function AccountPage() {
             <h2 className="text-base font-bold text-[#223042]">Profil Akun</h2>
             {isVipActive && <VipBadge size="xs" />}
           </div>
-          <DemoBadge label="SESI DEMO LOKAL" />
+          {!b4Enabled && <DemoBadge label="SESI DEMO LOKAL" />}
         </div>
         <dl className="mt-4 divide-y divide-[#C8D8E8]/55 text-sm">
           <div className="flex flex-col gap-1 py-2.5 sm:flex-row sm:justify-between">
             <dt className="text-[#617287]">Nama Tampilan</dt>
             <dd className="font-semibold text-[#223042]">
-              {activeProfile?.name ?? 'Investor Demo'}
+              {activeProfile?.name ?? '—'}
             </dd>
           </div>
           <div className="flex flex-col gap-1 py-2.5 sm:flex-row sm:justify-between">
             <dt className="text-[#617287]">Email</dt>
             <dd className="font-mono text-[#223042]">
-              {activeProfile?.email ?? 'demo@deschart.id'}
+              {activeProfile?.email ?? '—'}
             </dd>
           </div>
           <div className="flex flex-col gap-1 py-2.5 sm:flex-row sm:justify-between">
@@ -238,7 +238,7 @@ export function AccountPage() {
           ) : (
             <DemoBadge
               label={
-                membershipState === 'TRIAL_ACTIVE'
+                membershipState === 'FREE' ? 'FREE' : membershipState === 'TRIAL_ACTIVE'
                   ? 'FREE TRIAL'
                   : membershipState === 'SUSPENDED' || membershipState === 'DISABLED'
                     ? 'AKUN DIBATASI'
@@ -247,6 +247,13 @@ export function AccountPage() {
             />
           )}
         </div>
+
+        {membershipState === 'FREE' && (
+          <div className="flex flex-wrap items-center gap-3 text-sm text-[#355674]">
+            <p>Akun Free dapat memulai trial 72 jam setelah konfirmasi email.</p>
+            <Link to="/membership" className="font-semibold underline">Buka Keanggotaan</Link>
+          </div>
+        )}
 
         {membershipState === 'TRIAL_ACTIVE' && entitlement && (
           <div className="space-y-4">
@@ -536,7 +543,7 @@ export function AccountPage() {
           </div>
           <button
             type="button"
-            disabled={!hasMemberAccess}
+            disabled={!hasMemberAccess || !preferencesReady}
             onClick={handleResetDefaults}
             className="inline-flex items-center gap-1.5 rounded-xl border border-[#C8D8E8] bg-white/80 px-3 py-1.5 text-xs font-semibold text-[#355674] hover:bg-white disabled:opacity-50"
           >
@@ -551,7 +558,7 @@ export function AccountPage() {
               { key: 'showMa20ByDefault', label: 'Tampilkan MA20 secara bawaan' },
               { key: 'showMa50ByDefault', label: 'Tampilkan MA50 secara bawaan' },
               { key: 'showVolumeByDefault', label: 'Tampilkan Volume secara bawaan' },
-              { key: 'showRsiByDefault', label: 'Tampilkan pane RSI(14)' },
+              { key: 'showRsiByDefault', label: b4Enabled ? 'Tampilkan pane RSI Wilder' : 'Tampilkan pane RSI(14)' },
               { key: 'showStochasticByDefault', label: 'Tampilkan pane Stochastic' },
               {
                 key: 'showTradeOverlaysByDefault',
@@ -575,7 +582,7 @@ export function AccountPage() {
                 <input
                   type="checkbox"
                   checked={checked}
-                  disabled={!hasMemberAccess}
+                  disabled={!hasMemberAccess || !preferencesReady}
                   onChange={() => handleTogglePref(item.key)}
                   className="h-4 w-4 accent-[#4A7296]"
                 />
@@ -593,7 +600,7 @@ export function AccountPage() {
               <button
                 key={sc}
                 type="button"
-                disabled={!hasMemberAccess}
+                disabled={!hasMemberAccess || !preferencesReady}
                 onClick={async () => {
                   try {
                     await updatePreferences({ defaultPlannerScenario: sc });
@@ -616,7 +623,12 @@ export function AccountPage() {
         </div>
       </GlassPanel>
 
-      {preferencesError && <p role="alert" className="text-sm text-[#9B3B45]">{preferencesError}</p>}
+      {preferencesError && (
+        <p role="alert" className="text-sm text-[#9B3B45]">
+          {preferencesError} <button type="button" className="underline"
+            onClick={() => void refreshPreferences().catch(() => {})}>Muat ulang</button>
+        </p>
+      )}
 
       {b4Enabled ? (
         <GlassPanel className="p-5 sm:p-6 space-y-4">

@@ -40,6 +40,11 @@ export function NotesTab({ ticker }: { ticker: string }) {
         if (!active) return;
         setStatus('error');
         setFeedback(err instanceof Error ? err.message : 'Catatan belum dapat dimuat.');
+        if (!b4Enabled) {
+          setContent('');
+          setUpdatedAt(null);
+          setReady(true);
+        }
       }
     }
     void load();

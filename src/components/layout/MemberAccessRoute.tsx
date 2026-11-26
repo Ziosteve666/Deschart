@@ -44,7 +44,7 @@ export function MemberAccessRoute({ children }: { children: React.ReactNode }) {
               <Lock className="h-5 w-5" aria-hidden="true" />
             )}
           </div>
-          <DemoBadge label="PROTEKSI AKSES" />
+          {!b4Enabled && <DemoBadge label="PROTEKSI AKSES" />}
         </div>
 
         {isOperationalBlock ? (
