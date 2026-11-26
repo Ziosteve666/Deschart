@@ -6,7 +6,8 @@ import {
   GlassPanel,
   RiskDisclaimerBox,
 } from '../../components/glass/GlassPrimitives';
-import { cn, formatDateTimeWib, formatIdr } from '../../lib/formatters';
+import { cn, formatDateTimeWib, formatIdr, formatNumberId } from '../../lib/formatters';
+import { formatWib, type AnalysisCard, type DataMode } from '../../services/b3';
 import type {
   StockTradePlanBundle,
   TradeScenarioStatus,
@@ -32,12 +33,14 @@ export function TradePlannerTab({
   onSelectScenario,
   showOverlays,
   onToggleOverlays,
+  backend,
 }: {
   bundle: StockTradePlanBundle | null;
   selectedScenario: TradeScenarioType;
   onSelectScenario: (s: TradeScenarioType) => void;
   showOverlays: boolean;
   onToggleOverlays: () => void;
+  backend?: { mode: DataMode; cards: AnalysisCard[] };
 }) {
   const [riskExpanded, setRiskExpanded] = useState(true);
 
@@ -50,6 +53,7 @@ export function TradePlannerTab({
   }
 
   const plan = bundle[selectedScenario];
+  const detail = backend?.cards.find((card) => card.title === selectedScenario);
 
   return (
     <div className="space-y-4">
@@ -58,7 +62,7 @@ export function TradePlannerTab({
           <h2 className="text-base font-bold text-[#223042]">
             Trade Planner (BOW / BOB)
           </h2>
-          <DemoBadge label="DATA DEMO" />
+          {(!backend || backend.mode === 'fixture') && <DemoBadge label={backend ? 'DATA UJI SINTETIS' : 'DATA DEMO'} />}
         </div>
 
         <button
@@ -105,7 +109,7 @@ export function TradePlannerTab({
                     active ? 'text-white/90' : 'text-[#617287]'
                   )}
                 >
-                  {item.status}
+                  {backend ? item.statusLabelId : item.status}
                 </span>
               </div>
               <p
@@ -132,7 +136,7 @@ export function TradePlannerTab({
                   statusBadgeStyle(plan.status)
                 )}
               >
-                {plan.status} · {plan.statusLabelId}
+                {backend ? plan.statusLabelId : `${plan.status} · ${plan.statusLabelId}`}
               </span>
               <FinalityTag finality={plan.candleFinality} />
             </div>
@@ -157,10 +161,20 @@ export function TradePlannerTab({
           </RiskDisclaimerBox>
         )}
 
+        {detail && <div className="space-y-1 text-sm text-[#355674]">
+          <p>{detail.detail}</p>
+          {detail.trend && <p>{detail.trend}</p>}
+          {detail.support !== undefined && <p>Support {formatIdr(detail.support)}</p>}
+          {detail.resistance !== undefined && <p>Resistance {formatIdr(detail.resistance)}</p>}
+          {detail.entry !== undefined && <p>Entry bersyarat {formatIdr(detail.entry)}</p>}
+          {detail.gross_rr !== undefined && <p>Risk/Reward kotor {formatNumberId(detail.gross_rr, 2)}</p>}
+          {detail.breakout_volume_ratio !== undefined && <p>Volume breakout {formatNumberId(detail.breakout_volume_ratio, 2)}× median 20 sesi sebelumnya</p>}
+        </div>}
+
         {/* Levels Grid */}
         {plan.status === 'DATA_UNAVAILABLE' || !plan.entryZone ? (
           <div className="rounded-xl border border-[#C8D8E8] bg-[#EEF3F8]/70 p-4 text-xs text-[#355674]">
-            Level harga Entry, Stop Loss, dan Target tidak ditampilkan karena status skenario <strong>DATA_UNAVAILABLE</strong>.
+            {backend ? 'Level harga belum lengkap untuk skenario ini.' : <>Level harga Entry, Stop Loss, dan Target tidak ditampilkan karena status skenario <strong>DATA_UNAVAILABLE</strong>.</>}
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -177,7 +191,7 @@ export function TradePlannerTab({
               </p>
             </div>
             <div className="rounded-xl border border-[#C8D8E8]/80 bg-[#EEF3F8]/60 p-3">
-              <p className="text-[11px] font-medium text-[#617287]">Risk / Reward</p>
+              <p className="text-[11px] font-medium text-[#617287]">{backend ? 'Risk/Reward bersih' : 'Risk / Reward'}</p>
               <p className="mt-1 font-mono text-sm font-bold tabular-nums text-[#355674]">
                 {plan.riskRewardRatio ?? '—'}
               </p>
@@ -238,7 +252,7 @@ export function TradePlannerTab({
 
         <div className="border-t border-[#C8D8E8]/60 pt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#617287]">
           <span className="font-mono tabular-nums">
-            Timestamp harga: {formatDateTimeWib(plan.priceTimestamp)}
+            Timestamp harga: {backend ? formatWib(plan.priceTimestamp) : formatDateTimeWib(plan.priceTimestamp)}
           </span>
           <span>
             Eksekusi order hanya dilakukan melalui aplikasi sekuritas pilihan kamu.

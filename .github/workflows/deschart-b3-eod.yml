@@ -1,0 +1,28 @@
+name: DESCHART B3 Auto EOD
+on:
+  workflow_dispatch:
+    inputs:
+      session:
+        description: "Sesi BEI opsional (YYYY-MM-DD)"
+        required: false
+        type: string
+  schedule:
+    - cron: '37 9,10,11 * * 1-5'
+permissions:
+  contents: read
+concurrency:
+  group: deschart-b3-eod
+  cancel-in-progress: false
+jobs:
+  trigger:
+    if: vars.DESCHART_B3_EOD_ENABLED == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trigger and verify completed session
+        env:
+          DESCHART_B3_EOD_URL: ${{ vars.DESCHART_B3_EOD_URL }}
+          DESCHART_B3_EOD_TOKEN: ${{ secrets.DESCHART_B3_EOD_TOKEN }}
+          DESCHART_B3_EOD_SESSION: ${{ inputs.session }}
+        run: sh backend/tools/trigger_eod.sh "$DESCHART_B3_EOD_SESSION"

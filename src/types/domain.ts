@@ -249,7 +249,7 @@ export interface TradePlanScenario {
   priceTimestamp: string;
   candleFinality: CandleFinality;
   snapshotId: string;
-  isDemo: true;
+  isDemo: boolean;
 }
 
 export interface StockTradePlanBundle {

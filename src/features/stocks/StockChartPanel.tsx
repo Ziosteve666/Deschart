@@ -29,6 +29,7 @@ import { DemoBadge, GlassPanel } from '../../components/glass/GlassPrimitives';
 import { usePreferences } from '../../context/PreferencesContext';
 import { cn, formatIdr } from '../../lib/formatters';
 import { services } from '../../services';
+import { sessionTimestamp, type StockAnalysis } from '../../services/b3';
 import type {
   DrawingAnchorPoint,
   DrawingToolType,
@@ -99,7 +100,42 @@ function ensureKLinePluginsRegistered() {
     });
   }
 
+  for (const [name, label, fields] of [
+    ['B3_MA20', 'MA', ['ma20']],
+    ['B3_MA50', 'MA', ['ma50']],
+    ['B3_RSI', 'RSI', ['rsi']],
+    ['B3_STOCH', 'Stochastic', ['k', 'd']],
+  ] as const) {
+    registerIndicator<Record<string, number>>({
+      name,
+      shortName: label,
+      precision: 2,
+      figures: fields.map((field) => ({ key: field, title: `${field.toUpperCase()}: `, type: 'line' })),
+      calc: (dataList) => dataList.map((bar) => {
+        const values: Record<string, number> = {};
+        for (const field of fields) if (typeof bar[field] === 'number') values[field] = bar[field] as number;
+        return values;
+      }),
+    });
+  }
+
   const existingOverlays = getSupportedOverlays();
+  if (!existingOverlays.includes('b3SignalMarker')) {
+    registerOverlay<string>({
+      name: 'b3SignalMarker',
+      totalStep: 2,
+      lock: true,
+      createPointFigures: ({ coordinates, overlay }) => {
+        if (coordinates.length === 0) return [];
+        const { x, y } = coordinates[0];
+        return [
+          { type: 'circle', attrs: { x, y, r: 4 }, styles: { color: '#4A7296' } },
+          { type: 'text', attrs: { x, y: y - 9, text: overlay.extendData, align: 'right' },
+            styles: { color: '#355674', size: 10 } },
+        ];
+      },
+    });
+  }
   if (!existingOverlays.includes('priceZoneRect')) {
     registerOverlay({
       name: 'priceZoneRect',
@@ -150,11 +186,13 @@ export function StockChartPanel({
   candles,
   activeTradeScenario,
   showTradeOverlays,
+  backend,
 }: {
   ticker: string;
   candles: OhlcvCandle[];
   activeTradeScenario: TradePlanScenario | null;
   showTradeOverlays: boolean;
+  backend?: { mode: StockAnalysis['mode']; rsiPeriod: number; markers: StockAnalysis['markers'] };
 }) {
   const { preferences } = usePreferences();
 
@@ -357,20 +395,14 @@ export function StockChartPanel({
     const chart = chartRef.current;
     if (!chart || candles.length === 0) return;
 
+    if (backend) chart.setTimezone('Asia/Jakarta');
     chart.setSymbol({ ticker, pricePrecision: 0, volumePrecision: 0 });
     chart.setPeriod({ span: 1, type: 'day' });
     chart.setDataLoader({
       getBars: ({ type, callback }) => {
         if (type === 'init') {
           callback(
-            candles.map((c) => ({
-              timestamp: c.timestamp,
-              open: c.open,
-              high: c.high,
-              low: c.low,
-              close: c.close,
-              volume: c.volume,
-            })),
+            candles.map((candle) => ({ ...candle })),
             false
           );
         } else {
@@ -419,7 +451,7 @@ export function StockChartPanel({
       chart.createIndicator(
         {
           id: 'ma20_ind',
-          name: 'MA',
+          name: backend ? 'B3_MA20' : 'MA',
           calcParams: [20],
           paneId: 'candle_pane',
           styles: { lines: [{ color: '#4A7296', size: 1.7 }] },
@@ -436,7 +468,7 @@ export function StockChartPanel({
       chart.createIndicator(
         {
           id: 'ma50_ind',
-          name: 'MA',
+          name: backend ? 'B3_MA50' : 'MA',
           calcParams: [50],
           paneId: 'candle_pane',
           styles: { lines: [{ color: '#D5A04A', size: 1.7 }] },
@@ -460,8 +492,8 @@ export function StockChartPanel({
     if (showRsi && !hasRsi) {
       chart.createIndicator({
         id: 'rsi_ind',
-        name: 'RSI',
-        calcParams: [14],
+        name: backend ? 'B3_RSI' : 'RSI',
+        calcParams: [backend?.rsiPeriod ?? 14],
         paneId: 'rsi_pane',
       });
     } else if (!showRsi && hasRsi) {
@@ -473,7 +505,7 @@ export function StockChartPanel({
     if (showStoch && !hasStoch) {
       chart.createIndicator({
         id: 'stoch_ind',
-        name: 'STOCH_DEMO',
+        name: backend ? 'B3_STOCH' : 'STOCH_DEMO',
         calcParams: [10, 5, 5],
         paneId: 'stoch_pane',
       });
@@ -482,7 +514,31 @@ export function StockChartPanel({
     }
 
     chart.resize();
-  }, [showMa20, showMa50, showVol, showRsi, showStoch]);
+  }, [backend?.rsiPeriod, showMa20, showMa50, showVol, showRsi, showStoch]);
+
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || !backend) return;
+    chart.removeOverlay({ groupId: 'analysis_signals' });
+    const byTimestamp = new Map(candles.map((candle) => [candle.timestamp, candle]));
+    const byDate = new Map<string, string[]>();
+    for (const { date, label } of backend.markers) {
+      byDate.set(date, [...(byDate.get(date) ?? []), label]);
+    }
+    for (const [date, labels] of byDate) {
+      const timestamp = sessionTimestamp(date);
+      const candle = byTimestamp.get(timestamp);
+      if (!candle) continue;
+      chart.createOverlay({
+        name: 'b3SignalMarker',
+        groupId: 'analysis_signals',
+        paneId: 'candle_pane',
+        lock: true,
+        points: [{ timestamp, value: candle.high }],
+        extendData: [...new Set(labels)].join(' · '),
+      });
+    }
+  }, [backend, candles]);
 
   // Synchronize Trade Planner Overlays (isolated groupId: 'trade_planner')
   useEffect(() => {
@@ -747,7 +803,7 @@ export function StockChartPanel({
                 { label: 'MA20', active: showMa20, toggle: () => setShowMa20((v) => !v) },
                 { label: 'MA50', active: showMa50, toggle: () => setShowMa50((v) => !v) },
                 { label: 'Volume', active: showVol, toggle: () => setShowVol((v) => !v) },
-                { label: 'RSI(14)', active: showRsi, toggle: () => setShowRsi((v) => !v) },
+                { label: `RSI(${backend?.rsiPeriod ?? 14})`, active: showRsi, toggle: () => setShowRsi((v) => !v) },
                 { label: 'Stochastic (10,5,5)', active: showStoch, toggle: () => setShowStoch((v) => !v) },
               ] as const
             ).map((ind) => (
@@ -766,7 +822,7 @@ export function StockChartPanel({
                 {ind.label}
               </button>
             ))}
-            <DemoBadge label="SERIES DEMO" className="ml-1" />
+            {(!backend || backend.mode === 'fixture') && <DemoBadge label={backend ? 'DATA UJI SINTETIS' : 'SERIES DEMO'} className="ml-1" />}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">

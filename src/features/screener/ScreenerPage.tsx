@@ -3,6 +3,8 @@ import { useSearchParams } from 'react-router-dom';
 import { ChevronDown, Info } from 'lucide-react';
 import { GlassPanel } from '../../components/glass/GlassPrimitives';
 import { cn } from '../../lib/formatters';
+import { b3Enabled } from '../../services/b3';
+import { B3Screener } from './B3Screener';
 import { ManualScanTab } from './ManualScanTab';
 import { RsiDivergenceTab, type RsiFilterState } from './RsiDivergenceTab';
 import { StochasticTab, type StochasticFilterState } from './StochasticTab';
@@ -53,7 +55,9 @@ export function ScreenerPage() {
             Screener Saham BEI
           </h1>
           <p className="mt-1 text-sm text-[#617287]">
-            Saring kandidat saham berdasarkan sinyal Stochastic, RSI Divergence, atau jalankan simulasi Manual Scan.
+            {b3Enabled
+              ? 'Lihat sinyal Stochastic dan RSI Divergence, atau mulai pemindaian saham.'
+              : 'Saring kandidat saham berdasarkan sinyal Stochastic, RSI Divergence, atau jalankan simulasi Manual Scan.'}
           </p>
         </div>
 
@@ -70,6 +74,7 @@ export function ScreenerPage() {
               key={t.id}
               type="button"
               onClick={() => selectTab(t.id)}
+              aria-pressed={activeTab === t.id}
               className={cn(
                 'rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0',
                 activeTab === t.id
@@ -100,10 +105,12 @@ export function ScreenerPage() {
                 <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#4A7296]" aria-hidden="true" />
                 <div>
                   <p className="font-semibold text-[#223042]">
-                    Kapasitas Ekstensi Mesin Screener
+                    {b3Enabled ? 'Pilihan Screener lainnya' : 'Kapasitas Ekstensi Mesin Screener'}
                   </p>
                   <p className="mt-1 leading-relaxed text-[#617287]">
-                    Arsitektur tab ini siap menampung mesin screener tambahan dari backend Python Zio-Quant tanpa memperluas navigasi global.
+                    {b3Enabled
+                      ? 'Pilihan analisis lain belum tersedia.'
+                      : 'Arsitektur tab ini siap menampung mesin screener tambahan dari backend Python Zio-Quant tanpa memperluas navigasi global.'}
                   </p>
                 </div>
               </div>
@@ -112,7 +119,9 @@ export function ScreenerPage() {
         </div>
       </div>
 
-      {activeTab === 'stochastic' && (
+      {b3Enabled && <B3Screener tab={activeTab} />}
+
+      {!b3Enabled && activeTab === 'stochastic' && (
         <StochasticTab
           filters={stochFilters}
           onChangeFilters={setStochFilters}
@@ -120,7 +129,7 @@ export function ScreenerPage() {
         />
       )}
 
-      {activeTab === 'rsi' && (
+      {!b3Enabled && activeTab === 'rsi' && (
         <RsiDivergenceTab
           filters={rsiFilters}
           onChangeFilters={setRsiFilters}
@@ -128,7 +137,7 @@ export function ScreenerPage() {
         />
       )}
 
-      {activeTab === 'manual' && (
+      {!b3Enabled && activeTab === 'manual' && (
         <ManualScanTab onOpenResults={(target) => selectTab(target)} />
       )}
     </div>

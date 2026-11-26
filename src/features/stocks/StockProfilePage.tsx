@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Bookmark } from 'lucide-react';
 import {
   DemoBadge,
@@ -12,16 +12,20 @@ import {
   cn,
   formatDateTimeWib,
   formatIdr,
+  formatNumberId,
   formatPctSigned,
   formatTurnoverCompact,
 } from '../../lib/formatters';
 import { services } from '../../services';
+import { b3, b3Enabled, formatSession, formatWib, sessionTimestamp, type StockAnalysis } from '../../services/b3';
+import { ProfileSignals } from '../screener/B3Results';
 import type {
   OhlcvCandle,
   StockSignalDetail,
   StockTradePlanBundle,
   TickerStock,
   TradeScenarioType,
+  TradeScenarioStatus,
 } from '../../types/domain';
 import { NotesTab } from './NotesTab';
 import { SignalsTab } from './SignalsTab';
@@ -30,15 +34,41 @@ import { TradePlannerTab } from './TradePlannerTab';
 
 type ProfileTab = 'chart' | 'signals' | 'planner' | 'notes';
 
+function analysisPlan(data: StockAnalysis): StockTradePlanBundle {
+  function scenario(kind: TradeScenarioType): StockTradePlanBundle[TradeScenarioType] {
+    const card = data.views.planner.scenarios.find((item) => item.title === kind);
+    const status = (data.contracts.planner.items.find((item) => item.kind === kind)?.status ??
+      'DATA_UNAVAILABLE') as TradeScenarioStatus;
+    const zone = card?.entry_zone ?? (card?.entry === undefined ? null : [card.entry, card.entry]);
+    return {
+      ticker: data.ticker, scenarioType: kind, status, titleId: kind === 'BOW' ? 'Buy on Weakness' : 'Buy on Breakout',
+      statusLabelId: card?.status ?? 'Data belum memadai',
+      entryZone: zone ? { min: zone[0], max: zone[1] } : null,
+      stopLoss: card?.stop ?? null, tp1: card?.target ?? null, tp2: card?.target2 ?? null,
+      riskRewardRatio: card?.net_rr === undefined ? null : formatNumberId(card.net_rr, 2),
+      criticalWarnings: [], invalidationConditions: [], supportingConditions: [],
+      priceTimestamp: data.provenance.acquired_at, snapshotId: data.provenance.snapshot_id,
+      candleFinality: data.provenance.finality === 'final' ? 'FINAL_EOD' : 'INTRADAY_PREVIEW',
+      isDemo: data.mode === 'fixture',
+    };
+  }
+  return { ticker: data.ticker, BOW: scenario('BOW'), BOB: scenario('BOB') };
+}
+
 export function StockProfilePage() {
   const { ticker: rawTicker } = useParams<{ ticker: string }>();
   const ticker = (rawTicker ?? '').toUpperCase();
+  const [params] = useSearchParams();
+  const analysisId = params.get('analisis');
 
   const { preferences } = usePreferences();
   const { isInWatchlist, toggleTicker } = useWatchlist();
 
   const [activeTab, setActiveTab] = useState<ProfileTab>('chart');
   const [loading, setLoading] = useState(true);
+  const [sourceError, setSourceError] = useState('');
+  const [analysis, setAnalysis] = useState<StockAnalysis | null>(null);
+  const [reload, setReload] = useState(0);
   const [stock, setStock] = useState<TickerStock | null>(null);
   const [candles, setCandles] = useState<OhlcvCandle[]>([]);
   const [signals, setSignals] = useState<StockSignalDetail | null>(null);
@@ -52,9 +82,28 @@ export function StockProfilePage() {
   );
 
   useEffect(() => {
+    const controller = new AbortController();
     let cancelled = false;
     const load = async () => {
       setLoading(true);
+      setSourceError('');
+      if (b3Enabled) {
+        try {
+          const data = await b3.profile(ticker, analysisId, controller.signal);
+          if (cancelled) return;
+          setAnalysis(data);
+          setCandles(data.series.map((bar) => ({ ...bar, timestamp: sessionTimestamp(bar.date) })));
+          setTradePlan(analysisPlan(data));
+        } catch (error) {
+          if (!cancelled) {
+            setAnalysis(null);
+            setSourceError(error instanceof Error ? error.message : 'Profil saham belum dapat dimuat.');
+          }
+        } finally {
+          if (!cancelled) setLoading(false);
+        }
+        return;
+      }
       const [summary, ohlcv, sig, plan] = await Promise.all([
         services.marketData.getStockSummary(ticker),
         services.marketData.getOhlcvHistory(ticker),
@@ -72,8 +121,9 @@ export function StockProfilePage() {
     void load();
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [ticker]);
+  }, [ticker, analysisId, reload]);
 
   if (loading) {
     return (
@@ -83,16 +133,18 @@ export function StockProfilePage() {
     );
   }
 
-  if (!stock) {
+  if (!stock && !analysis) {
     return (
       <GlassPanel strong className="mx-auto max-w-xl p-8 text-center">
         <h1 className="text-xl font-bold text-[#223042]">
-          Ticker "{ticker}" tidak ditemukan
+          {b3Enabled ? `Data ${ticker} belum tersedia` : `Ticker "${ticker}" tidak ditemukan`}
         </h1>
         <p className="mt-2 text-sm text-[#617287]">
-          Kode saham ini belum tersedia pada katalog demo DESCHART saat ini.
+          {sourceError || 'Kode saham ini belum tersedia pada katalog demo DESCHART saat ini.'}
         </p>
         <div className="mt-5 flex flex-wrap justify-center gap-3">
+          {b3Enabled && <button type="button" className="rounded-xl bg-white px-4 py-2 text-xs font-semibold text-[#355674]"
+            onClick={() => setReload((value) => value + 1)}>Muat ulang</button>}
           <Link
             to="/home"
             className="inline-flex items-center gap-1.5 rounded-xl bg-[#4A7296] px-4 py-2 text-xs font-semibold text-white hover:bg-[#355674]"
@@ -111,8 +163,17 @@ export function StockProfilePage() {
     );
   }
 
-  const inWatchlist = isInWatchlist(stock.ticker);
-  const positive = stock.dailyChangePct >= 0;
+  const inWatchlist = isInWatchlist(ticker);
+  const last = analysis?.series.at(-1);
+  const previous = analysis?.series.at(-2);
+  const price = analysis ? last?.close : stock?.latestPrice;
+  const change = analysis
+    ? (last && previous ? (last.close / previous.close - 1) * 100 : undefined)
+    : stock?.dailyChangePct;
+  const positive = (change ?? 0) >= 0;
+  const finality = analysis
+    ? analysis.provenance.finality === 'final' ? 'FINAL_EOD' : 'INTRADAY_PREVIEW'
+    : stock?.candleFinality;
   const activeScenarioObj = tradePlan ? tradePlan[selectedScenario] : null;
   const showSideSplitOnDesktop = activeTab !== 'chart';
 
@@ -124,15 +185,20 @@ export function StockProfilePage() {
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="font-mono text-2xl font-bold tracking-tight text-[#223042]">
-                {stock.ticker}
+                {ticker}
               </h1>
-              <DemoBadge label="DATA DEMO" />
-              <FinalityTag finality={stock.candleFinality} />
+              {(!analysis || analysis.mode === 'fixture') && <DemoBadge label={analysis ? 'DATA UJI SINTETIS' : 'DATA DEMO'} />}
+              {finality && analysis?.provenance.finality !== 'unknown' && <FinalityTag finality={finality} />}
+              {analysis?.archived && <span className="rounded-md bg-white/70 px-2 py-1 text-xs text-[#355674]">Riwayat pemindaian</span>}
             </div>
             <p className="text-base font-semibold text-[#355674]">
-              {stock.companyName}
+              {analysis?.provenance.source ?? stock?.companyName}
             </p>
-            <div className="flex flex-wrap items-center gap-2 text-xs text-[#617287]">
+            {analysis ? <div className="flex flex-wrap gap-2 text-xs text-[#617287]">
+              <span>Sesi {formatSession(analysis.provenance.session)}</span>
+              <span>· Data diterima {formatWib(analysis.provenance.acquired_at)}</span>
+              {last?.traded_value_idr != null && <span>· Nilai transaksi {formatTurnoverCompact(last.traded_value_idr)}</span>}
+            </div> : stock && <div className="flex flex-wrap items-center gap-2 text-xs text-[#617287]">
               <span>{stock.sector}</span>
               <span aria-hidden="true">·</span>
               <span>Likuiditas: {stock.liquidityLabel}</span>
@@ -144,13 +210,13 @@ export function StockProfilePage() {
               <span className="font-mono tabular-nums">
                 {formatDateTimeWib(stock.dataTimestamp)}
               </span>
-            </div>
+            </div>}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 lg:justify-end">
             <div className="text-left lg:text-right tabular-nums">
               <p className="font-mono text-2xl font-bold text-[#223042]">
-                {formatIdr(stock.latestPrice)}
+                {formatIdr(price)}
               </p>
               <p
                 className={cn(
@@ -158,13 +224,13 @@ export function StockProfilePage() {
                   positive ? 'text-[#13856E]' : 'text-[#C85D68]'
                 )}
               >
-                {formatPctSigned(stock.dailyChangePct)} (vs penutupan sebelumnya)
+                {change !== undefined && `${formatPctSigned(change)} (vs penutupan sebelumnya)`}
               </p>
             </div>
 
             <button
               type="button"
-              onClick={() => toggleTicker(stock.ticker)}
+              onClick={() => toggleTicker(ticker)}
               aria-pressed={inWatchlist}
               className={cn(
                 'inline-flex min-h-[42px] items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0',
@@ -225,29 +291,42 @@ export function StockProfilePage() {
               : 'hidden lg:block lg:col-span-7'
           )}
         >
-          <StockChartPanel
-            ticker={stock.ticker}
+          {analysis && !last ? <GlassPanel className="p-5 text-sm text-[#355674]">
+            {analysis.views.stochastic.notice ?? 'Data perdagangan belum lengkap.'}
+          </GlassPanel> : <StockChartPanel
+            ticker={ticker}
             candles={candles}
+            backend={analysis ? { mode: analysis.mode, rsiPeriod: analysis.rsi_period,
+              markers: analysis.markers } : undefined}
             activeTradeScenario={activeScenarioObj}
             showTradeOverlays={
               showTradeOverlays && (activeTab === 'planner' || activeTab === 'chart')
             }
-          />
+          />}
+          {last && analysis && <GlassPanel className="mt-3 flex flex-wrap gap-x-4 gap-y-1 p-3 text-xs text-[#355674]">
+            <span>MA20 {formatNumberId(last.ma20, 2)}</span>
+            <span>MA50 {formatNumberId(last.ma50, 2)}</span>
+            <span>RSI {analysis.rsi_period} · {formatNumberId(last.rsi, 2)}</span>
+            <span>Stochastic K {formatNumberId(last.k, 2)} · D {formatNumberId(last.d, 2)}</span>
+          </GlassPanel>}
         </div>
 
         {activeTab !== 'chart' && (
           <div className="lg:col-span-5">
-            {activeTab === 'signals' && <SignalsTab signals={signals} />}
+            {activeTab === 'signals' && (analysis
+              ? <ProfileSignals views={[analysis.views.stochastic, analysis.views.rsi]} />
+              : <SignalsTab signals={signals} />)}
             {activeTab === 'planner' && (
               <TradePlannerTab
                 bundle={tradePlan}
+                backend={analysis ? { mode: analysis.mode, cards: analysis.views.planner.scenarios } : undefined}
                 selectedScenario={selectedScenario}
                 onSelectScenario={setSelectedScenario}
                 showOverlays={showTradeOverlays}
                 onToggleOverlays={() => setShowTradeOverlays((v) => !v)}
               />
             )}
-            {activeTab === 'notes' && <NotesTab ticker={stock.ticker} />}
+            {activeTab === 'notes' && <NotesTab ticker={ticker} />}
           </div>
         )}
       </div>
