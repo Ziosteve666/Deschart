@@ -1,0 +1,19 @@
+# DESCHART B4
+
+## CP0 · Baseline dan gap
+
+- Remote `feat/deschart-b3-live-integration` mengarah ke `3b36561640fca88cc30e6b2cd8d37008eef2f6da`. Perubahan terakhir menguji rute UAT publik dan mempertahankan token Manual Scan. Dua perubahan sebelumnya mematok instalasi Python di Render.
+- Tiga migrasi repo (`20261126111943`, `20261126112041`, `20261126131644`) tercatat di project Supabase Deschart. B3 menyimpan snapshot, analisis, job, dan hasil di schema privat. Akun dan riset pribadi belum memiliki skema.
+- React memakai sesi, entitlement, Headquarter, Watchlist, preferensi, catatan, dan gambar demo. B3 Screener dan profil menggunakan API FastAPI bila flag build B3 aktif. Headquarter demo tidak menjadi sumber otorisasi server.
+- API baca B3 terbuka dalam mode fixture UAT. Manual Scan memerlukan token server dan job belum terikat ke pemilik. Auto EOD sudah memiliki guard runtime dan penjadwal dengan flag terpisah.
+- Adapter fixture dan adapter feed berlisensi telah tersedia. Bukti hak pakai, finalitas, cakupan, koreksi dan SLA vendor belum tersedia.
+- Baseline lokal: TypeScript dan build B3 berhasil. Pytest mencatat 71 lulus dan lima dilewati karena DSN uji belum disediakan. Pemeriksaan HTTP langsung dari runner mendapat 403 sehingga status hosted belum terverifikasi melalui probe tersebut.
+
+## Urutan implementasi
+
+1. Pertahankan jalur B3. Tambahkan mode B4 eksplisit dengan Supabase Auth, pemulihan sandi dan validasi token server.
+2. Tambahkan migrasi entitlement dan data akun dengan batas, RLS, dan verifikasi per peran. Pakai entitlement database untuk akses riset.
+3. Hubungkan Watchlist, preferensi, catatan dan gambar ke akun aktif. Impor browser memerlukan tindakan pengguna dan melewati data yang sudah ada di server.
+4. Lindungi baca riset dan Manual Scan di mode B4. Pisahkan job milik pengguna dari job publikasi dan riwayat B3.
+5. Hubungkan produk ke API yang tersedia. Batasi Headquarter B4 ke konfigurasi RSI yang dicatat dan simpan pengaturan pada job/analisis baru.
+6. Verifikasi perilaku autentikasi, RLS, konfigurasi RSI, algoritme, dan UI desktop/mobile. Catat semua hambatan hosted dan eksternal.
