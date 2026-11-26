@@ -4,6 +4,7 @@ import { AlertCircle, ArrowRight, Crown, ShieldCheck, Timer, UserX } from 'lucid
 import { DemoBadge, GlassPanel } from '../../components/glass/GlassPrimitives';
 import { PublicHeader } from '../../components/layout/PublicHeader';
 import { useAuth } from '../../context/AuthContext';
+import { b4Enabled } from '../../services/b4/client';
 import type { DemoPresetAccountKey } from '../../services/contracts';
 
 const BASE_DEMO_PRESETS: Array<{
@@ -45,17 +46,19 @@ const DEMO_PRESETS = import.meta.env.DEV
   : BASE_DEMO_PRESETS;
 
 export function LoginPage() {
-  const { isAuthenticated, loginDemo, loginDemoPreset } = useAuth();
+  const { isAuthenticated, loading, recovering, login, loginDemoPreset } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
   const fromPath =
     (location.state as { from?: string } | null)?.from || '/home';
 
-  const [email, setEmail] = useState('raka.trial@deschart.id');
-  const [password, setPassword] = useState('demo1234');
+  const [email, setEmail] = useState(b4Enabled ? '' : 'raka.trial@deschart.id');
+  const [password, setPassword] = useState(b4Enabled ? '' : 'demo1234');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  if (recovering) return <Navigate to="/reset-password" replace />;
 
   if (isAuthenticated) {
     return <Navigate to={fromPath} replace />;
@@ -63,19 +66,21 @@ export function LoginPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting || loading) return;
     setError(null);
     setSubmitting(true);
     try {
-      await loginDemo(email, password);
+      await login(email, password);
       navigate(fromPath, { replace: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal masuk ke sesi demo.');
+      setError(err instanceof Error ? err.message : 'Gagal masuk ke DESCHART.');
     } finally {
       setSubmitting(false);
     }
   };
 
   const handlePreset = async (preset: DemoPresetAccountKey) => {
+    if (submitting || loading) return;
     setError(null);
     setSubmitting(true);
     try {
@@ -96,10 +101,10 @@ export function LoginPage() {
         <GlassPanel strong className="w-full max-w-md p-6 sm:p-8">
           <div className="flex items-center justify-between gap-3">
             <h1 className="text-2xl font-bold text-[#223042]">Masuk</h1>
-            <DemoBadge label="AUTH DEMO" />
+            {!b4Enabled && <DemoBadge label="AUTH DEMO" />}
           </div>
           <p className="mt-1.5 text-sm text-[#617287]">
-            Masuk ke ruang kerja riset saham DESCHART. Sesi ini berjalan secara lokal di browser untuk demonstrasi prototype.
+            Masuk ke ruang kerja riset saham DESCHART.{!b4Enabled && ' Sesi ini berjalan secara lokal di browser untuk demonstrasi prototype.'}
           </p>
 
           {error && (
@@ -138,7 +143,7 @@ export function LoginPage() {
                   htmlFor="login-password"
                   className="block text-xs font-semibold text-[#355674]"
                 >
-                  Kata Sandi (Demo)
+                  Kata Sandi{!b4Enabled && ' (Demo)'}
                 </label>
                 <Link
                   to="/forgot-password"
@@ -153,7 +158,7 @@ export function LoginPage() {
                 autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Minimal 4 karakter"
+                placeholder={b4Enabled ? 'Kata sandi akun' : 'Minimal 4 karakter'}
                 className="glass-input mt-1.5 w-full rounded-xl px-3.5 py-2.5 text-sm text-[#223042]"
                 required
               />
@@ -161,7 +166,7 @@ export function LoginPage() {
 
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || loading}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#4A7296] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#355674] disabled:opacity-60"
             >
               <span>{submitting ? 'Memproses...' : 'Masuk'}</span>
@@ -169,7 +174,7 @@ export function LoginPage() {
             </button>
           </form>
 
-          <div className="mt-6 border-t border-[#C8D8E8]/70 pt-5">
+          {!b4Enabled && <div className="mt-6 border-t border-[#C8D8E8]/70 pt-5">
             <p className="text-xs font-semibold text-[#355674]">
               Akses Cepat Uji Coba (QA Demo Preset)
             </p>
@@ -181,7 +186,7 @@ export function LoginPage() {
                     key={preset.key}
                     type="button"
                     onClick={() => handlePreset(preset.key)}
-                    disabled={submitting}
+                    disabled={submitting || loading}
                     className="flex items-start gap-2.5 rounded-xl border border-[#C8D8E8]/80 bg-white/75 px-3 py-2.5 text-left transition-colors hover:border-[#4A7296]/50 hover:bg-white disabled:opacity-60"
                   >
                     <Icon
@@ -200,7 +205,7 @@ export function LoginPage() {
                 );
               })}
             </div>
-          </div>
+          </div>}
 
           <p className="mt-5 text-center text-xs text-[#617287]">
             Belum punya akun?{' '}
@@ -208,7 +213,7 @@ export function LoginPage() {
               to="/signup"
               className="font-semibold text-[#4A7296] hover:text-[#223042] hover:underline"
             >
-              Daftar &amp; Mulai Trial 3 Hari
+              {b4Enabled ? 'Buat akun' : 'Daftar & Mulai Trial 3 Hari'}
             </Link>
           </p>
         </GlassPanel>

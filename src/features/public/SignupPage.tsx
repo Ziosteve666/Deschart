@@ -3,10 +3,11 @@ import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { AlertCircle, CheckCircle2, Clock } from 'lucide-react';
 import { DemoBadge, GlassPanel } from '../../components/glass/GlassPrimitives';
 import { PublicHeader } from '../../components/layout/PublicHeader';
+import { b4Enabled } from '../../services/b4/client';
 import { useAuth } from '../../context/AuthContext';
 
 export function SignupPage() {
-  const { isAuthenticated, signupDemo } = useAuth();
+  const { isAuthenticated, loading, signup } = useAuth();
   const navigate = useNavigate();
 
   const [name, setName] = useState('');
@@ -22,14 +23,13 @@ export function SignupPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting || loading) return;
     setError(null);
     setSubmitting(true);
     try {
-      const res = await signupDemo(name, email, password);
+      const res = await signup(name, email, password);
       setDemoNotice(res.message);
-      window.setTimeout(() => {
-        navigate('/home', { replace: true });
-      }, 900);
+      if (res.session) navigate('/home', { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Validasi pendaftaran gagal.');
     } finally {
@@ -45,18 +45,18 @@ export function SignupPage() {
         <GlassPanel strong className="w-full max-w-md p-6 sm:p-8">
           <div className="flex items-center justify-between gap-3">
             <h1 className="text-2xl font-bold text-[#223042]">Buat Akun</h1>
-            <DemoBadge label="TRIAL 72 JAM · DEMO" />
+            {!b4Enabled && <DemoBadge label="TRIAL 72 JAM · DEMO" />}
           </div>
           <p className="mt-1.5 text-sm text-[#617287]">
-            Setiap akun baru memperoleh akses penuh fitur riset DESCHART selama 72 jam (3 hari). Dalam mode demo, akun disimpan secara lokal di browser dan kata sandi tidak disimpan.
+            {b4Enabled ? 'Daftarkan akun dengan alamat email yang dapat kamu akses.' : 'Setiap akun baru memperoleh akses penuh fitur riset DESCHART selama 72 jam (3 hari). Dalam mode demo, akun disimpan secara lokal di browser dan kata sandi tidak disimpan.'}
           </p>
 
-          <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-[#4A7296]/25 bg-[#DCE9F5]/65 px-3.5 py-2.5 text-xs text-[#223042]">
+          {!b4Enabled && <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-[#4A7296]/25 bg-[#DCE9F5]/65 px-3.5 py-2.5 text-xs text-[#223042]">
             <Clock className="h-4 w-4 shrink-0 text-[#4A7296]" aria-hidden="true" />
             <span>
               Akses Trial 3 Hari aktif otomatis sejak akun dibuat tanpa perlu kartu pembayaran.
             </span>
-          </div>
+          </div>}
 
           {error && (
             <div
@@ -120,14 +120,15 @@ export function SignupPage() {
                 htmlFor="signup-password"
                 className="block text-xs font-semibold text-[#355674]"
               >
-                Kata Sandi (Tidak disimpan di browser)
+                Kata Sandi{!b4Enabled && ' (Tidak disimpan di browser)'}
               </label>
               <input
                 id="signup-password"
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Minimal 6 karakter"
+                autoComplete="new-password"
+                placeholder={b4Enabled ? 'Minimal 8 karakter' : 'Minimal 6 karakter'}
                 className="glass-input mt-1.5 w-full rounded-xl px-3.5 py-2.5 text-sm text-[#223042]"
                 required
               />
@@ -135,10 +136,10 @@ export function SignupPage() {
 
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || loading}
               className="w-full rounded-xl bg-[#4A7296] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#355674] disabled:opacity-60"
             >
-              {submitting ? 'Memproses...' : 'Buat Akun & Aktifkan Trial 3 Hari'}
+              {submitting ? 'Memproses...' : b4Enabled ? 'Buat Akun' : 'Buat Akun & Aktifkan Trial 3 Hari'}
             </button>
           </form>
 

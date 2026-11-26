@@ -1,7 +1,7 @@
 import type {
   AccountStatus,
   AdminAuditLogEntry,
-  AuthSession,
+  DemoAuthSession,
   AutoEodDemoState,
   AutoEodScheduleStatus,
   CheckoutOrderStatus,
@@ -45,10 +45,10 @@ export type DemoPresetAccountKey =
   | 'DEVELOPER_PREVIEW';
 
 export interface AuthService {
-  getCurrentSession(): AuthSession | null;
-  loginDemo(email: string, password: string): Promise<AuthSession>;
-  loginQuickDemo(): Promise<AuthSession>;
-  loginDemoPreset(preset: DemoPresetAccountKey): Promise<AuthSession>;
+  getCurrentSession(): DemoAuthSession | null;
+  loginDemo(email: string, password: string): Promise<DemoAuthSession>;
+  loginQuickDemo(): Promise<DemoAuthSession>;
+  loginDemoPreset(preset: DemoPresetAccountKey): Promise<DemoAuthSession>;
   signupDemo(
     name: string,
     email: string,
@@ -56,7 +56,7 @@ export interface AuthService {
   ): Promise<{
     accepted: boolean;
     message: string;
-    session?: AuthSession;
+    session?: DemoAuthSession;
   }>;
   requestPasswordResetDemo(email: string): Promise<{
     sent: boolean;
@@ -67,7 +67,7 @@ export interface AuthService {
 
 export interface MembershipService {
   getEntitlementSnapshot(userId: string): Promise<{
-    profile: AuthSession['user'];
+    profile: DemoAuthSession['user'];
     entitlement: MembershipEntitlement;
     state: MembershipState;
   }>;

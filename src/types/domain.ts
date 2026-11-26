@@ -91,11 +91,19 @@ export interface DemoUser {
   createdAt: string;
 }
 
-export interface AuthSession {
+export interface DemoAuthSession {
   user: DemoUser;
   issuedAt: string;
   isDemo: true;
 }
+
+export type AccountProfile = DemoUser | (Omit<DemoUser, 'mode'> & { mode: 'SUPABASE' });
+
+export type AuthSession = DemoAuthSession | {
+  user: Extract<AccountProfile, { mode: 'SUPABASE' }>;
+  issuedAt: string;
+  isDemo: false;
+};
 
 export interface TickerStock {
   ticker: string;

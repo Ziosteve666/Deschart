@@ -17,3 +17,8 @@
 4. Lindungi baca riset dan Manual Scan di mode B4. Pisahkan job milik pengguna dari job publikasi dan riwayat B3.
 5. Hubungkan produk ke API yang tersedia. Batasi Headquarter B4 ke konfigurasi RSI yang dicatat dan simpan pengaturan pada job/analisis baru.
 6. Verifikasi perilaku autentikasi, RLS, konfigurasi RSI, algoritme, dan UI desktop/mobile. Catat semua hambatan hosted dan eksternal.
+
+## CP1 · Akun
+- Mode B4 memakai Supabase Auth (email/password dan PKCE), pemulihan sesi, konfirmasi pendaftaran, serta halaman reset kata sandi. Mode B3 tetap dapat dipakai untuk fixture UAT.
+- Validasi token FastAPI diuji dengan respons Supabase terkontrol. Pengiriman email dan alur browser hosted perlu konfigurasi redirect dan uji akun.
+- Render melaporkan deployment B3 `dep-dc4b9g95efls73djj2ig` berstatus `live` pada commit baseline. Catat deployment ini untuk rollback bila B4 kelak disetujui.

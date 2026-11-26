@@ -23,6 +23,7 @@ import { MembershipPage } from './features/membership/MembershipPage';
 import { ForgotPasswordPage } from './features/public/ForgotPasswordPage';
 import { LandingPage } from './features/public/LandingPage';
 import { LoginPage } from './features/public/LoginPage';
+import { ResetPasswordPage } from './features/public/ResetPasswordPage';
 import { SignupPage } from './features/public/SignupPage';
 import { ScreenerPage } from './features/screener/ScreenerPage';
 import { WatchlistPage } from './features/watchlist/WatchlistPage';
@@ -63,6 +64,7 @@ export default function App() {
                   <Route path="/login" element={<LoginPage />} />
                   <Route path="/signup" element={<SignupPage />} />
                   <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+                  <Route path="/reset-password" element={<ResetPasswordPage />} />
 
                   {/* Protected Stock Research Workspace Routes (Require Active Trial or VIP) */}
                   <Route

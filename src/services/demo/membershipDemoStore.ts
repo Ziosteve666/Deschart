@@ -8,7 +8,7 @@ import type {
   AccountStatus,
   AdminAuditActionType,
   AdminAuditLogEntry,
-  AuthSession,
+  DemoAuthSession,
   CheckoutOrderStatus,
   DemoUser,
   DiscountType,
@@ -576,9 +576,9 @@ function writeDb(db: MembershipDemoDatabase): void {
 }
 
 function updateStoredSessionIfMatching(user: DemoUser): void {
-  const current = safeReadStorage<AuthSession | null>(AUTH_STORAGE_KEY, null).value;
+  const current = safeReadStorage<DemoAuthSession | null>(AUTH_STORAGE_KEY, null).value;
   if (current && current.user.id === user.id) {
-    safeWriteStorage<AuthSession>(AUTH_STORAGE_KEY, {
+    safeWriteStorage<DemoAuthSession>(AUTH_STORAGE_KEY, {
       ...current,
       user,
     });
@@ -830,8 +830,8 @@ function validateVoucherInternal(
 }
 
 export const membershipDemoAuthAdapter = {
-  getCurrentSession(): AuthSession | null {
-    const res = safeReadStorage<AuthSession | null>(AUTH_STORAGE_KEY, null);
+  getCurrentSession(): DemoAuthSession | null {
+    const res = safeReadStorage<DemoAuthSession | null>(AUTH_STORAGE_KEY, null);
     if (!res.value || !res.value.user?.id) return null;
     const db = readDb();
     const freshUser = db.users.find((u) => u.id === res.value!.user.id);
@@ -850,7 +850,7 @@ export const membershipDemoAuthAdapter = {
     };
   },
 
-  async loginDemo(email: string, password: string): Promise<AuthSession> {
+  async loginDemo(email: string, password: string): Promise<DemoAuthSession> {
     const trimmedEmail = email.trim().toLowerCase();
     if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       throw new Error('Masukkan alamat email yang valid.');
@@ -913,7 +913,7 @@ export const membershipDemoAuthAdapter = {
       writeDb(db);
     }
 
-    const session: AuthSession = {
+    const session: DemoAuthSession = {
       user,
       issuedAt: nowIso,
       isDemo: true,
@@ -922,11 +922,11 @@ export const membershipDemoAuthAdapter = {
     return session;
   },
 
-  async loginQuickDemo(): Promise<AuthSession> {
+  async loginQuickDemo(): Promise<DemoAuthSession> {
     return this.loginDemoPreset('TRIAL_ACTIVE');
   },
 
-  async loginDemoPreset(preset: DemoPresetAccountKey): Promise<AuthSession> {
+  async loginDemoPreset(preset: DemoPresetAccountKey): Promise<DemoAuthSession> {
     if (preset === 'DEVELOPER_PREVIEW' && !isDevDemoAdminEnabled()) {
       throw new Error(
         'Mode Demo Developer hanya tersedia pada environment pengembangan (development).'
@@ -943,7 +943,7 @@ export const membershipDemoAuthAdapter = {
     if (!user) {
       throw new Error('Akun preset demo tidak ditemukan.');
     }
-    const session: AuthSession = {
+    const session: DemoAuthSession = {
       user,
       issuedAt: new Date().toISOString(),
       isDemo: true,
@@ -956,7 +956,7 @@ export const membershipDemoAuthAdapter = {
     name: string,
     email: string,
     password: string
-  ): Promise<{ accepted: boolean; message: string; session?: AuthSession }> {
+  ): Promise<{ accepted: boolean; message: string; session?: DemoAuthSession }> {
     const trimmedName = name.trim();
     const trimmedEmail = email.trim().toLowerCase();
     if (trimmedName.length < 2) {
@@ -1021,7 +1021,7 @@ export const membershipDemoAuthAdapter = {
     });
     writeDb(db);
 
-    const session: AuthSession = {
+    const session: DemoAuthSession = {
       user: newUser,
       issuedAt: nowIso,
       isDemo: true,

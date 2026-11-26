@@ -3,10 +3,11 @@ import { Link } from 'react-router-dom';
 import { AlertCircle, CheckCircle2 } from 'lucide-react';
 import { DemoBadge, GlassPanel } from '../../components/glass/GlassPrimitives';
 import { PublicHeader } from '../../components/layout/PublicHeader';
+import { b4Enabled } from '../../services/b4/client';
 import { useAuth } from '../../context/AuthContext';
 
 export function ForgotPasswordPage() {
-  const { requestPasswordResetDemo } = useAuth();
+  const { requestPasswordReset } = useAuth();
   const [email, setEmail] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -14,11 +15,12 @@ export function ForgotPasswordPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
     setFeedback(null);
     setSubmitting(true);
     try {
-      const res = await requestPasswordResetDemo(email);
+      const res = await requestPasswordReset(email);
       setFeedback(res.message);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Format email tidak valid.');
@@ -35,10 +37,10 @@ export function ForgotPasswordPage() {
         <GlassPanel strong className="w-full max-w-md p-6 sm:p-8">
           <div className="flex items-center justify-between gap-3">
             <h1 className="text-2xl font-bold text-[#223042]">Reset Kata Sandi</h1>
-            <DemoBadge label="AUTH DEMO" />
+            {!b4Enabled && <DemoBadge label="AUTH DEMO" />}
           </div>
           <p className="mt-1.5 text-sm text-[#617287]">
-            Masukkan email untuk melihat alur simulasi pemulihan akses pada prototype frontend ini.
+            {b4Enabled ? 'Masukkan email akun DESCHART untuk meminta tautan pemulihan.' : 'Masukkan email untuk melihat alur simulasi pemulihan akses pada prototype frontend ini.'}
           </p>
 
           {error && (
@@ -88,7 +90,7 @@ export function ForgotPasswordPage() {
               disabled={submitting}
               className="w-full rounded-xl bg-[#4A7296] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#355674] disabled:opacity-60"
             >
-              {submitting ? 'Memproses...' : 'Kirim Simulasi Reset'}
+              {submitting ? 'Memproses...' : b4Enabled ? 'Kirim Tautan Reset' : 'Kirim Simulasi Reset'}
             </button>
           </form>
 

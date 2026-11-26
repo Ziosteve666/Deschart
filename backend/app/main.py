@@ -8,17 +8,18 @@ from pathlib import Path
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
-from .b3.access import configure_uat
+from .b3.access import configure_uat, enabled
+from .b4.accounts import Accounts
 from .b3.http import create_router
 from .market_data.models import normalize
 from .market_data.provider import configured_provider, universe, UNIVERSE_REVISION, InvalidSnapshot, Unavailable
 from .versions import API_SCHEMA, ENGINE, ALGORITHM_CONFIG
 
 DIST = Path(__file__).resolve().parents[2] / "dist"
-SPA = re.compile(r"/(?:login|signup|forgot-password|app|home|screener|corporate-actions|watchlist|account|membership(?:/checkout)?|headquarter|stocks/[a-z0-9_-]+)?/?", re.I)
+SPA = re.compile(r"/(?:login|signup|forgot-password|reset-password|app|home|screener|corporate-actions|watchlist|account|membership(?:/checkout)?|headquarter|stocks/[a-z0-9_-]+)?/?", re.I)
 
 
-def create_app(dist: Path = DIST) -> FastAPI:
+def create_app(dist: Path = DIST, *, auth_transport=None) -> FastAPI:
     if not (dist / "index.html").is_file():
         raise RuntimeError("Build the React frontend with npm run build before startup")
     app = FastAPI(title="DESCHART", version=API_SCHEMA, docs_url=None, redoc_url=None, openapi_url=None)
@@ -65,6 +66,10 @@ def create_app(dist: Path = DIST) -> FastAPI:
             raise HTTPException(502, "Invalid provider data") from None
         return {"snapshot_id": snapshot.snapshot_id, "snapshot": snapshot,
                 "quality": snapshot.quality(datetime.now(timezone.utc), 55, timedelta(days=7))}
+
+    if enabled("DESCHART_B4_ENABLED"):
+        accounts = Accounts(auth_transport)
+        app.include_router(accounts.router())
 
     app.include_router(create_router(uat=configure_uat(app)))
 
