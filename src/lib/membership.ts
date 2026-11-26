@@ -185,6 +185,8 @@ export function formatCompactNavbarStatus(
       }
       return `Trial · ${Math.max(1, hours)} jam lagi`;
     }
+    case 'FREE':
+      return 'Free';
     case 'TRIAL_EXPIRED':
       return 'Trial Berakhir';
     case 'VIP_EXPIRED':

@@ -23,6 +23,8 @@ import {
   formatRemainingDurationId,
 } from '../../lib/membership';
 import { services } from '../../services';
+import { b4Enabled } from '../../services/b4/client';
+import { claimTrial } from '../../services/b4/membership';
 import type { VoucherValidationResult } from '../../types/domain';
 
 const MEMBERSHIP_FAQS = [
@@ -57,6 +59,7 @@ export function MembershipPage() {
     isVipActive,
     vipPlans,
     refreshPlans,
+    refreshMembership,
   } = useMembership();
 
   const [selectedPlanId, setSelectedPlanId] = useState<string>('vip-3m');
@@ -64,6 +67,8 @@ export function MembershipPage() {
     VoucherValidationResult,
     { valid: true; kind: 'DISCOUNT' }
   > | null>(null);
+  const [trialPending, setTrialPending] = useState(false);
+  const [trialError, setTrialError] = useState('');
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
 
   useEffect(() => {
@@ -72,7 +77,7 @@ export function MembershipPage() {
 
   // Re-validate applied discount if user switches selected plan
   useEffect(() => {
-    if (!appliedDiscount || !session?.user.id) return;
+    if (b4Enabled || !appliedDiscount || !session?.user.id) return;
     let cancelled = false;
     void services.vouchers
       .validateVoucher({
@@ -138,12 +143,26 @@ export function MembershipPage() {
     profile?.accountStatus === 'DISABLED';
 
   const handleProceedCheckout = () => {
-    if (!isSelectedPlanPurchasable || !selectedPlan || isAccountSuspended) return;
+    if (b4Enabled || !isSelectedPlanPurchasable || !selectedPlan || isAccountSuspended) return;
     const params = new URLSearchParams({ plan: selectedPlan.id });
     if (appliedDiscount) {
       params.set('voucher', appliedDiscount.voucher.code);
     }
     navigate(`/membership/checkout?${params.toString()}`);
+  };
+
+  const activateTrial = async () => {
+    if (trialPending) return;
+    setTrialPending(true);
+    setTrialError('');
+    try {
+      await claimTrial();
+      await refreshMembership();
+    } catch (err) {
+      setTrialError(err instanceof Error ? err.message : 'Trial belum dapat diaktifkan.');
+    } finally {
+      setTrialPending(false);
+    }
   };
 
   return (
@@ -158,10 +177,10 @@ export function MembershipPage() {
             {isVipActive && <VipBadge />}
           </div>
           <p className="mt-1.5 max-w-2xl text-sm text-[#4E6178]">
-            Pilih durasi VIP untuk melanjutkan akses ke Screener, Trade Planner, Corporate Actions, Watchlist, dan fitur analisis lainnya.
+            {b4Enabled ? 'Lihat status akses riset dan pilihan durasi VIP. Pembayaran belum tersedia.' : 'Pilih durasi VIP untuk melanjutkan akses ke Screener, Trade Planner, Corporate Actions, Watchlist, dan fitur analisis lainnya.'}
           </p>
         </div>
-        <DemoBadge label="KATALOG & PEMBAYARAN DEMO" />
+        {!b4Enabled && <DemoBadge label="KATALOG & PEMBAYARAN DEMO" />}
       </div>
 
       {/* 2. Current Membership Summary */}
@@ -180,7 +199,7 @@ export function MembershipPage() {
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-sm font-bold text-[#223042]">
-                {membershipState === 'VIP_ACTIVE'
+                {membershipState === 'FREE' ? 'Free' : membershipState === 'VIP_ACTIVE'
                   ? 'DESCHART VIP Aktif'
                   : membershipState === 'TRIAL_ACTIVE'
                     ? 'Free Trial 72 Jam Aktif'
@@ -213,16 +232,23 @@ export function MembershipPage() {
                 {formatRemainingDurationId(entitlement.trialExpiresAt)}
               </p>
               <p className="text-[#617287]">
-                Sisa waktu trial otomatis terakumulasi jika aktivasi VIP sekarang
+                {b4Enabled ? `Berlaku hingga ${formatDateTimeWib(entitlement.trialExpiresAt)}` : 'Sisa waktu trial otomatis terakumulasi jika aktivasi VIP sekarang'}
               </p>
             </>
           )}
           {(membershipState === 'TRIAL_EXPIRED' ||
             membershipState === 'VIP_EXPIRED') && (
             <p className="font-medium text-[#9B3B45]">
-              Pilih paket di bawah atau tukarkan voucher untuk mengaktifkan akses kembali
+              {b4Enabled ? 'Aktivasi VIP belum tersedia.' : 'Pilih paket di bawah atau tukarkan voucher untuk mengaktifkan akses kembali'}
             </p>
           )}
+          {b4Enabled && membershipState === 'FREE' && (
+            <button type="button" disabled={trialPending} onClick={() => void activateTrial()}
+              className="rounded-xl bg-[#4A7296] px-4 py-2.5 font-semibold text-white disabled:opacity-50">
+              {trialPending ? 'Memproses...' : 'Mulai Trial 72 Jam'}
+            </button>
+          )}
+          {trialError && <p role="alert" className="mt-2 text-[#9B3B45]">{trialError}</p>}
         </div>
       </GlassPanel>
 
@@ -347,13 +373,13 @@ export function MembershipPage() {
       {/* 4 & 5. Voucher Entry + Payment Summary */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         <div className="lg:col-span-7 space-y-4">
-          <VoucherRedeemWidget
+          {!b4Enabled && <VoucherRedeemWidget
             selectedPlanId={selectedPlanId}
             initialCode={initialVoucher}
             onDiscountApplied={(res) => setAppliedDiscount(res)}
-          />
-          <RiskDisclaimerBox title="Catatan Simulasi Pembayaran">
-            Harga paket dikelola melalui Headquarter dan divalidasi ulang saat pembuatan pesanan. Dalam mode demo, tidak ada tagihan uang asli yang diproses.
+          />}
+          <RiskDisclaimerBox title={b4Enabled ? "Pembayaran Belum Tersedia" : "Catatan Simulasi Pembayaran"}>
+            {b4Enabled ? "Checkout dan voucher belum dibuka untuk akun DESCHART." : "Harga paket dikelola melalui Headquarter dan divalidasi ulang saat pembuatan pesanan. Dalam mode demo, tidak ada tagihan uang asli yang diproses."}
           </RiskDisclaimerBox>
         </div>
 
@@ -410,7 +436,7 @@ export function MembershipPage() {
               </dl>
             ) : (
               <p className="rounded-xl border border-[#D5A04A]/35 bg-[#D5A04A]/10 p-3 text-xs text-[#6D4B12]">
-                Pilih paket VIP aktif dengan harga terkonfigurasi untuk melanjutkan ke halaman pembayaran.
+                {b4Enabled ? 'Harga dan pembayaran belum tersedia.' : 'Pilih paket VIP aktif dengan harga terkonfigurasi untuk melanjutkan ke halaman pembayaran.'}
               </p>
             )}
           </div>
@@ -423,7 +449,7 @@ export function MembershipPage() {
             )}
             <button
               type="button"
-              disabled={!isSelectedPlanPurchasable || isAccountSuspended}
+              disabled={b4Enabled || !isSelectedPlanPurchasable || isAccountSuspended}
               onClick={handleProceedCheckout}
               className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#4A7296] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#355674] disabled:cursor-not-allowed disabled:opacity-50"
             >
@@ -440,7 +466,7 @@ export function MembershipPage() {
           Informasi Keanggotaan &amp; FAQ
         </h2>
         <div className="divide-y divide-[#C8D8E8]/60">
-          {MEMBERSHIP_FAQS.map((item, idx) => {
+          {MEMBERSHIP_FAQS.filter((_, index) => !b4Enabled || index === 2).map((item, idx) => {
             const isOpen = openFaqIdx === idx;
             return (
               <div key={item.q} className="py-3">

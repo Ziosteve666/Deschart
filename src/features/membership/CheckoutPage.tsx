@@ -1,3 +1,4 @@
+import { b4Enabled } from '../../services/b4/client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -100,6 +101,19 @@ function orderStatusLabel(status: CheckoutOrderStatus): {
 }
 
 export function CheckoutPage() {
+  if (!b4Enabled) return <DemoCheckoutPage />;
+  return (
+    <GlassPanel strong className="mx-auto max-w-2xl space-y-4 p-6 sm:p-8">
+      <h1 className="text-2xl font-bold text-[#223042]">Checkout Keanggotaan VIP</h1>
+      <p className="text-sm text-[#4E6178]">Pembayaran VIP belum tersedia.</p>
+      <Link to="/membership" className="inline-flex rounded-xl bg-[#4A7296] px-4 py-2.5 text-sm font-semibold text-white">
+        Kembali ke Keanggotaan
+      </Link>
+    </GlassPanel>
+  );
+}
+
+function DemoCheckoutPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const planParam = searchParams.get('plan') ?? 'vip-3m';

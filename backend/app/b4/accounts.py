@@ -2,10 +2,38 @@
 import os
 import re
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from typing import Literal
 from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Header, HTTPException, Response
+from pydantic import AwareDatetime, BaseModel, ValidationError
+
+
+class Entitlement(BaseModel):
+    user_id: UUID
+    account_status: Literal["ACTIVE", "SUSPENDED", "DISABLED"] = "ACTIVE"
+    is_admin: bool = False
+    trial_started_at: AwareDatetime | None = None
+    trial_ends_at: AwareDatetime | None = None
+    vip_started_at: AwareDatetime | None = None
+    vip_ends_at: AwareDatetime | None = None
+
+    @property
+    def state(self):
+        now = datetime.now(timezone.utc)
+        if self.account_status != "ACTIVE":
+            return self.account_status
+        if self.vip_started_at and self.vip_ends_at and self.vip_started_at <= now < self.vip_ends_at:
+            return "VIP_ACTIVE"
+        if self.trial_started_at and self.trial_ends_at and self.trial_started_at <= now < self.trial_ends_at:
+            return "TRIAL_ACTIVE"
+        if self.vip_ends_at and self.vip_ends_at <= now:
+            return "VIP_EXPIRED"
+        if self.trial_ends_at and self.trial_ends_at <= now:
+            return "TRIAL_EXPIRED"
+        return "FREE"
 
 
 class Accounts:
@@ -27,10 +55,12 @@ class Accounts:
             response = self.client.request(method, path, headers={"Authorization": authorization}, **kwargs)
             if response.status_code == 401:
                 raise HTTPException(401, "Sesi berakhir. Silakan masuk kembali.")
+            if response.status_code == 403:
+                raise HTTPException(403, "Akun tidak dapat mengakses layanan ini.")
             if response.status_code == 429:
                 raise HTTPException(429, "Terlalu banyak permintaan. Coba lagi sebentar.")
             response.raise_for_status()
-            return response.json()
+            return response.json() if response.content else None
         except (httpx.HTTPError, ValueError):
             raise HTTPException(503, "Layanan akun sementara tidak tersedia.") from None
 
@@ -40,6 +70,26 @@ class Accounts:
             return UUID(result["id"])
         except (ValueError, KeyError, TypeError, AttributeError):
             raise HTTPException(503, "Identitas akun belum dapat diverifikasi.") from None
+
+    def entitlement(self, authorization):
+        user_id = self.identity(authorization)
+        rows = self.request("GET", "/rest/v1/b4_memberships", authorization,
+                            params={"user_id": f"eq.{user_id}", "limit": 1})
+        try:
+            if not isinstance(rows, list):
+                raise ValueError
+            result = Entitlement.model_validate(rows[0]) if rows else Entitlement(user_id=user_id)
+            if result.user_id != user_id:
+                raise ValueError
+            return result
+        except (ValidationError, ValueError):
+            raise HTTPException(503, "Keanggotaan belum dapat diverifikasi.") from None
+
+    def research(self, authorization):
+        entitlement = self.entitlement(authorization)
+        if entitlement.state not in ("TRIAL_ACTIVE", "VIP_ACTIVE"):
+            raise HTTPException(403, "Riset memerlukan akses Trial atau VIP yang aktif.")
+        return entitlement.user_id
 
     def router(self):
         @asynccontextmanager
@@ -55,5 +105,18 @@ class Accounts:
         def session(response: Response, authorization: str | None = Header(default=None)):
             response.headers["Cache-Control"] = "no-store"
             return {"user_id": self.identity(authorization)}
+
+        @router.get("/membership")
+        def membership(response: Response, authorization: str | None = Header(default=None)):
+            response.headers["Cache-Control"] = "no-store"
+            result = self.entitlement(authorization)
+            return {**result.model_dump(), "state": result.state,
+                    "is_admin": result.is_admin and result.account_status == "ACTIVE"}
+
+        @router.post("/trial", status_code=204)
+        def trial(authorization: str | None = Header(default=None)):
+            self.identity(authorization)
+            self.request("POST", "/rest/v1/rpc/b4_claim_trial", authorization, json={})
+            return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
         return router

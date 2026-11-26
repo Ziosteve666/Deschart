@@ -22,3 +22,8 @@
 - Mode B4 memakai Supabase Auth (email/password dan PKCE), pemulihan sesi, konfirmasi pendaftaran, serta halaman reset kata sandi. Mode B3 tetap dapat dipakai untuk fixture UAT.
 - Validasi token FastAPI diuji dengan respons Supabase terkontrol. Pengiriman email dan alur browser hosted perlu konfigurasi redirect dan uji akun.
 - Render melaporkan deployment B3 `dep-dc4b9g95efls73djj2ig` berstatus `live` pada commit baseline. Catat deployment ini untuk rollback bila B4 kelak disetujui.
+
+## CP2 · Keanggotaan
+- Free, Trial, VIP Aktif, kedaluwarsa, dan ditangguhkan berasal dari Supabase dan waktu server. Trial 72 jam diklaim sekali per akun dengan email terkonfirmasi. Akun baru mulai dari Free. Penetapan VIP hanya melalui operator yang berwenang.
+- Pembayaran dan voucher B4 tidak tersedia. Riset, akun dan pengaturan memakai pemeriksaan sesuai tahap integrasi masing-masing.
+- Migrasi `20261126225259` diterapkan di Supabase. PostgreSQL 17 lokal menguji durasi, klaim ulang, penolakan akun belum terverifikasi, isolasi akun, serta penolakan perubahan admin. Pemeriksaan hosted mengonfirmasi RLS aktif, hak baca hanya untuk role authenticated dan hak tulis entitlement ditolak. Dua belas kebijakan B3 masih tercatat.

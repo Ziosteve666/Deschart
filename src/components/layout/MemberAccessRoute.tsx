@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Crown, Lock, ShieldAlert, Ticket } from 'lucide-react';
 import { useMembership } from '../../context/MembershipContext';
 import { DemoBadge, GlassPanel, RiskDisclaimerBox } from '../glass/GlassPrimitives';
+import { b4Enabled } from '../../services/b4/client';
 import { VoucherRedeemWidget } from '../voucher/VoucherRedeemWidget';
 
 export function MemberAccessRoute({ children }: { children: React.ReactNode }) {
@@ -87,10 +88,10 @@ export function MemberAccessRoute({ children }: { children: React.ReactNode }) {
           <>
             <div>
               <h1 className="text-2xl font-bold tracking-tight text-[#223042]">
-                Akses DESCHART Telah Berakhir
+                {membershipState === 'FREE' ? 'Riset DESCHART' : 'Akses DESCHART Telah Berakhir'}
               </h1>
               <p className="mt-2 text-sm leading-relaxed text-[#4E6178]">
-                Aktifkan VIP untuk kembali menggunakan Screener, Trade Planner, Corporate Actions, Watchlist, dan fitur analisis lainnya. Data yang kamu simpan tetap tersedia setelah akses diaktifkan kembali.
+                {membershipState === 'FREE' ? 'Mulai trial 72 jam dari halaman Keanggotaan untuk membuka ruang riset.' : b4Enabled ? 'Status akses riset dapat dilihat di halaman Keanggotaan.' : 'Aktifkan VIP untuk kembali menggunakan Screener, Trade Planner, Corporate Actions, Watchlist, dan fitur analisis lainnya. Data yang kamu simpan tetap tersedia setelah akses diaktifkan kembali.'}
               </p>
             </div>
 
@@ -100,16 +101,16 @@ export function MemberAccessRoute({ children }: { children: React.ReactNode }) {
                 className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#4A7296] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#355674]"
               >
                 <Crown className="h-4 w-4" aria-hidden="true" />
-                <span>Lihat Paket VIP</span>
+                <span>{b4Enabled ? 'Lihat Keanggotaan' : 'Lihat Paket VIP'}</span>
               </Link>
-              <button
+              {!b4Enabled && <button
                 type="button"
                 onClick={() => setShowVoucherForm((prev) => !prev)}
                 className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#4A7296]/35 bg-white/85 px-4 py-2.5 text-sm font-semibold text-[#355674] transition-colors hover:bg-white"
               >
                 <Ticket className="h-4 w-4" aria-hidden="true" />
                 <span>Masukkan Voucher</span>
-              </button>
+              </button>}
             </div>
 
             {showVoucherForm && (
