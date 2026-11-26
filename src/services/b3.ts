@@ -1,6 +1,7 @@
+import { accountHeaders, b4Enabled } from './b4/client';
 import type { OhlcvCandle } from '../types/domain';
 
-export const b3Enabled = import.meta.env.VITE_DESCHART_B3 === '1';
+export const b3Enabled = b4Enabled || import.meta.env.VITE_DESCHART_B3 === '1';
 export type DataMode = 'fixture' | 'licensed';
 
 export interface AnalysisCard {
@@ -156,7 +157,8 @@ export function formatWib(iso: string) {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api/b3${path}`, { cache: 'no-store', ...init });
+  const headers = b4Enabled ? await accountHeaders() : init?.headers;
+  const response = await fetch(`/api/b3${path}`, { ...init, cache: 'no-store', headers });
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     throw new Error(typeof body?.detail === 'string' ? body.detail : 'Data belum dapat dimuat. Coba lagi sebentar.');

@@ -31,3 +31,8 @@
 ## CP3 · Data riset pribadi
 - Watchlist, pilihan pengaturan, catatan per saham, dan gambar grafik memakai Supabase pada mode B4. Impor browser memerlukan persetujuan di halaman Akun dan tidak menimpa entri server.
 - Migrasi `20261126225747` diterapkan. PostgreSQL lokal menguji pencegahan baca/tulis/hapus lintas akun, batas catatan, penggabungan perubahan preferensi dan impor tanpa overwrite. Pemeriksaan hosted mengonfirmasi empat kebijakan pemilik, RLS aktif, dan akses anonim ditolak.
+
+## CP4 · Otorisasi server
+- B4 memeriksa token Supabase dan entitlement pada rute B3 yang menyajikan riset, riwayat dan Manual Scan. Pemindaian baru memakai scope pemilik akun. Riwayat lama B3 tetap dapat dibaca sebagai data bersama oleh peserta dengan akses riset.
+- Jalur B3 fixture tetap memakai cakupan publik baca dan token Manual Scan ketika mode B4 mati. Otorisasi mesin Auto EOD terpisah.
+- Tes API dengan PostgreSQL ber-TLS menguji penolakan anonim/Free, isolasi hasil pemindaian dan arsip lintas akun, serta regresi jalur B3. Penyedia identitas dalam tes tersebut menggunakan respons terkontrol.

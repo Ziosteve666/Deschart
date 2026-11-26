@@ -67,11 +67,19 @@ def create_app(dist: Path = DIST, *, auth_transport=None) -> FastAPI:
         return {"snapshot_id": snapshot.snapshot_id, "snapshot": snapshot,
                 "quality": snapshot.quality(datetime.now(timezone.utc), 55, timedelta(days=7))}
 
+    accounts = None
     if enabled("DESCHART_B4_ENABLED"):
         accounts = Accounts(auth_transport)
         app.include_router(accounts.router())
 
-    app.include_router(create_router(uat=configure_uat(app)))
+        @app.middleware("http")
+        async def private_api(request, call_next):
+            response = await call_next(request)
+            if request.url.path.startswith(("/api/b3/", "/api/b4/")):
+                response.headers["Cache-Control"] = "no-store"
+            return response
+
+    app.include_router(create_router(uat=configure_uat(app), accounts=accounts))
 
     @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     async def frontend(path: str, request: Request):

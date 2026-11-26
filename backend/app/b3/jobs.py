@@ -68,9 +68,9 @@ class Coordinator:
         universe = self.provider.universe
         return f"{universe.mode}:{universe.source}"
 
-    def enqueue(self, kind: str, session: date, retry=None):
+    def enqueue(self, kind: str, session: date, retry=None, *, scope=None):
         universe = self.provider.universe
-        return self.store.enqueue(self.scope, kind, session, universe,
+        return self.store.enqueue(scope or self.scope, kind, session, universe,
                                   (*universe.symbols, *universe.unavailable)[:self.limit],
                                   Analysis().config, RULES, retry=retry, eod_enabled=self.eod_enabled)
 

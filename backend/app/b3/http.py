@@ -7,7 +7,7 @@ from threading import BoundedSemaphore
 from uuid import UUID
 
 import psycopg
-from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
 from pydantic import ValidationError
 from anyio import create_task_group, to_thread
 
@@ -34,7 +34,7 @@ def authorized(header: str | None, token: str | None):
         raise HTTPException(401, "Kode akses pemindaian tidak cocok.")
 
 
-def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixture_eod=False) -> APIRouter:
+def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixture_eod=False, accounts=None) -> APIRouter:
     provider = configured_provider() if provider is None else provider
     dsn = os.getenv("DESCHART_B3_DATABASE_URL") or os.getenv("DESCHART_DATABASE_URL")
     store = PostgresStore(dsn) if store is None and dsn else store
@@ -63,9 +63,17 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
     def resume_on_startup():
         try:
             if coordinator and coordinator.provider.universe:
-                coordinator.work(coordinator.scope, startup=True)
-        except ProviderFailure:
-            pass
+                if accounts:
+                    pending_scope = store.active_account_scope()
+                    if pending_scope and pending_scope.endswith(":" + coordinator.scope):
+                        coordinator.work(pending_scope)
+                    elif pending_scope:
+                        store.fail_replaced_account_scope(pending_scope)
+                else:
+                    coordinator.work(coordinator.scope, startup=True)
+        except (ProviderFailure, psycopg.Error):
+            # Health and read-only routes remain available during provider/DB outages.
+            return
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -77,6 +85,12 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
             yield
 
     router = APIRouter(prefix="/api/b3", lifespan=lifespan)
+
+    def research_user(authorization: str | None = Header(default=None)) -> UUID | None:
+        return accounts.research(authorization) if accounts else None
+
+    def account_scope(base, user_id):
+        return f"b4-account:{user_id}:{base}" if user_id else base
 
     def data_source():
         if provider is None:
@@ -97,7 +111,7 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
         return coordinator, universe, now
 
     @router.get("/status")
-    def status():
+    def status(_user: UUID | None = Depends(research_user)):
         universe, now = data_source()
         sessions = recent_sessions(now)
         return {
@@ -110,7 +124,8 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
         }
 
     @router.get("/stocks/{ticker}")
-    def stock(ticker: str, analysis_id: str | None = Query(default=None, pattern=r"^[0-9a-f]{64}$")):
+    def stock(ticker: str, analysis_id: str | None = Query(default=None, pattern=r"^[0-9a-f]{64}$"),
+              user_id: UUID | None = Depends(research_user)):
         universe, _ = data_source()
         try:
             symbol = normalize(ticker)
@@ -120,7 +135,9 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
             if not coordinator:
                 raise HTTPException(503, "Riwayat analisis belum tersambung.")
             try:
-                saved = store.profile(coordinator.scope, symbol, analysis_id)
+                saved = store.profile(account_scope(coordinator.scope, user_id), symbol, analysis_id)
+                if saved is None and user_id:
+                    saved = store.profile(coordinator.scope, symbol, analysis_id)
             except psycopg.Error:
                 raise HTTPException(503, "Riwayat analisis belum dapat dibuka.") from None
             if saved is None:
@@ -141,20 +158,24 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
         finally:
             profile_slots.release()
 
-    def submit(kind, background, authorization, session, retry=None):
+    def submit(kind, background, authorization, session, retry=None, user_id=None):
         manual_token = os.getenv("DESCHART_B3_SCAN_TOKEN")
         eod_token = os.getenv("DESCHART_B3_EOD_TOKEN")
         if kind == "eod" and not eod_enabled:
             raise HTTPException(404, "Auto EOD belum diaktifkan.")
-        if manual_token and eod_token and secrets.compare_digest(manual_token.encode(), eod_token.encode()):
-            raise HTTPException(503, "Akses Manual Scan dan Auto EOD belum disiapkan terpisah.")
-        authorized(authorization, manual_token if kind == "manual" else eod_token)
+        if not (kind == "manual" and user_id):
+            if manual_token and eod_token and secrets.compare_digest(manual_token.encode(), eod_token.encode()):
+                raise HTTPException(503, "Akses Manual Scan dan Auto EOD belum disiapkan terpisah.")
+            authorized(authorization, manual_token if kind == "manual" else eod_token)
         service, _, now = scans()
         days = recent_sessions(now)
         if not days or (session is not None and session not in days):
             raise HTTPException(409, "Sesi belum siap atau di luar riwayat pemindaian otomatis.")
         try:
-            job = service.enqueue(kind, session or days[0], retry=retry)
+            scope = account_scope(service.scope, user_id)
+            if retry and user_id and not store.job(scope, retry):
+                raise HTTPException(404, "Pemindaian ini tidak ditemukan.")
+            job = service.enqueue(kind, session or days[0], retry=retry, scope=scope)
             if job["status"] in ("queued", "running"):
                 background.add_task(service.work, job["scope"])
             return job_view(job)
@@ -167,15 +188,17 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
 
     @router.post("/scans", status_code=202)
     def start(background: BackgroundTasks, authorization: str | None = Header(default=None),
-              x_deschart_scan_token: str | None = Header(default=None)):
+              x_deschart_scan_token: str | None = Header(default=None),
+              user_id: UUID | None = Depends(research_user)):
         credential = "Bearer " + x_deschart_scan_token if x_deschart_scan_token is not None else authorization
-        return submit("manual", background, credential, None)
+        return submit("manual", background, credential, None, user_id=user_id)
 
     @router.post("/scans/{job_id}/retry", status_code=202)
     def retry_scan(job_id: UUID, background: BackgroundTasks, authorization: str | None = Header(default=None),
-                   x_deschart_scan_token: str | None = Header(default=None)):
+                   x_deschart_scan_token: str | None = Header(default=None),
+                   user_id: UUID | None = Depends(research_user)):
         credential = "Bearer " + x_deschart_scan_token if x_deschart_scan_token is not None else authorization
-        return submit("manual", background, credential, None, retry=job_id)
+        return submit("manual", background, credential, None, retry=job_id, user_id=user_id)
 
     @router.post("/eod/trigger", status_code=202)
     def trigger_eod(background: BackgroundTasks, authorization: str | None = Header(default=None),
@@ -184,10 +207,10 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
 
     @router.get("/scans/{job_id}")
     @router.get("/scans/latest")
-    def scan_status(job_id: UUID | None = None):
+    def scan_status(job_id: UUID | None = None, user_id: UUID | None = Depends(research_user)):
         service, _, _ = scans()
         try:
-            job = store.job(service.scope, job_id)
+            job = store.job(account_scope(service.scope, user_id), job_id)
         except psycopg.Error:
             raise HTTPException(503, "Status pemindaian belum dapat dibaca.") from None
         if job is None and job_id:
@@ -195,10 +218,12 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
         return job_view(job, job["outcomes"]) if job else None
 
     @router.get("/screener")
-    def screener():
+    def screener(user_id: UUID | None = Depends(research_user)):
         service, universe, now = scans()
         try:
-            job, rows = store.published(service.scope)
+            job, rows = store.published(account_scope(service.scope, user_id))
+            if job is None and user_id:
+                job, rows = store.published(service.scope)
         except psycopg.Error:
             raise HTTPException(503, "Hasil pemindaian belum dapat dibaca.") from None
         published_job = job_view(job, rows) if job else None
@@ -215,7 +240,7 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
         }
 
     @router.get("/eod")
-    def eod_status():
+    def eod_status(_user: UUID | None = Depends(research_user)):
         service, universe, now = scans()
         days = recent_sessions(now)
         try:

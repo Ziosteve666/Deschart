@@ -141,6 +141,24 @@ class PostgresStore:
             ).fetchall()
         return {**row, "outcomes": outcomes}
 
+    def active_account_scope(self):
+        with self.connection() as conn:
+            row = conn.execute(
+                """select scope from deschart_market.b3_job
+                   where scope like 'b4-account:%' and status in ('queued','running')"""
+            ).fetchone()
+            return row["scope"] if row else None
+
+    def fail_replaced_account_scope(self, scope: str):
+        with self.worker() as worker:
+            if worker is not None:
+                with self.connection(worker) as conn:
+                    conn.execute(
+                        """update deschart_market.b3_job set status='failed', finished_at=now()
+                           where scope=%s and scope like 'b4-account:%%' and status in ('queued','running')""",
+                        (scope,),
+                    )
+
     def retire_other_source(self, worker, scope: str, *, eod_enabled=False):
         with self.connection(worker) as conn:
             conn.execute(

@@ -5,6 +5,7 @@ import {
   b3, formatSession, formatWib, isActive, signalGroups, stockPath,
   type EodStatus, type Job, type MarketStatus, type ScreenerResult, type SignalGroup,
 } from '../../services/b3';
+import { b4Enabled } from '../../services/b4/client';
 import { SignalCard } from './B3Results';
 
 const control = 'rounded-xl border border-[#C8D8E8] bg-white/85 px-3 py-2 text-sm text-[#355674]';
@@ -72,6 +73,7 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
   }, [refresh]);
 
   async function submit(retry?: string) {
+    if (submitting || (!b4Enabled && !code)) return;
     setSubmitting(true);
     setError('');
     try {
@@ -124,12 +126,12 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
           <GlassPanel className="space-y-4 p-4 sm:p-5">
             <h2 className="font-semibold text-[#223042]">Manual Scan</h2>
             {market?.scan_available && <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
-              <label className="grid gap-1 text-sm text-[#355674]">
+              {!b4Enabled && <label className="grid gap-1 text-sm text-[#355674]">
                 Kode akses pemindaian
                 <input className={control} type="password" autoComplete="off" required value={code} onChange={(event) => setCode(event.target.value)} />
-              </label>
-              <button className={button} disabled={submitting || isActive(job) || !code}>Pindai sekarang</button>
-              {retryable && <button type="button" className={control} disabled={submitting || !code}
+              </label>}
+              <button className={button} disabled={submitting || isActive(job) || (!b4Enabled && !code)}>Pindai sekarang</button>
+              {retryable && <button type="button" className={control} disabled={submitting || (!b4Enabled && !code)}
                 onClick={() => void submit(job.id)}>Ulangi bagian yang belum selesai</button>}
             </form>}
             {job && <div className="space-y-2 text-sm text-[#355674]">
