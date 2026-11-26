@@ -31,7 +31,7 @@ def outputs(seed, stoch, divergence, planner):
     plan.fetch_and_prepare_data(bars)
     result = [stoch._process_core("TEST", bars, True, NOW),
               divergence.detect_rsi_patterns_and_score("TEST.JK", bars, NOW),
-              plan.generate_trade_plan()]
+              plan.generate_trade_plan().to_dict(orient="records")]
     return json.loads(json.dumps(result, default=str))
 
 

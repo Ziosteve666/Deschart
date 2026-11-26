@@ -30,3 +30,12 @@ def test_file_provider(tmp_path):
     assert data.quality(datetime(2026, 7, 1, tzinfo=timezone.utc), 20, timedelta(days=3)) == [
         "stale", "insufficient_history", "unconfirmed_bars"]
     assert "BBCA" in universe() and len(universe()) == 921
+
+
+def test_engine_adapter_preserves_session_and_precision():
+    from app.engines.input_frame import daily_frame
+    from app.market_data.models import Snapshot
+    sample = Snapshot(**SAMPLE, candles=[dict(BAR, close=12.123456789)])
+    frame = daily_frame(sample)
+    assert frame.index.name == "Date" and frame.index[0].date() == sample.candles[0].date
+    assert frame.iloc[0].to_dict() == dict(Open=10, High=13, Low=9, Close=12.123456789, Volume=20)

@@ -11,7 +11,7 @@ MIN_VALUE_RP = 1_000_000_000      # filter likuiditas (Rp 1 miliar)
 BIG_MOVE_PCT = 10.0               # lonjakan/penurunan harian yg dianggap "kejar harga"
 MIN_ADX = 20.0                    # di bawah ini PSAR dianggap tidak valid (sideways)
 FLIP_LOOKBACK = 3                 # PSAR flip dianggap "baru" kalau <= 3 candle
- 
+
 
 def _fmt_ticker(ticker):
     formatted = str(ticker).strip().upper()

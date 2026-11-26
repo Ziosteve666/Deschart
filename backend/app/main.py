@@ -5,7 +5,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from .market_data.models import normalize
@@ -63,8 +63,6 @@ def create_app(dist: Path = DIST) -> FastAPI:
             raise HTTPException(502, "Invalid provider data") from None
         return {"snapshot_id": snapshot.snapshot_id, "snapshot": snapshot,
                 "quality": snapshot.quality(datetime.now(timezone.utc), 55, timedelta(days=7))}
-
-    from fastapi import Request
 
     @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     async def frontend(path: str, request: Request):
