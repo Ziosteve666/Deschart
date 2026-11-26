@@ -21,24 +21,24 @@ def gate(monkeypatch):
     return ("uat", "u" * 32)
 
 
-def test_uat_checks_app_assets_api_and_scan_separately(gate):
+def test_uat_pages_public_but_scan_requires_separate_token(gate):
     client = TestClient(create_app())
-    for path in ("/", "/login", "/assets/missing.js", "/api/b3/status", "/api/b3/stocks/UATA"):
+    for path in ("/", "/login"):
         response = client.get(path)
-        assert response.status_code == 401
-        assert response.headers["www-authenticate"].startswith("Basic ")
-        assert "no-store" in response.headers["cache-control"]
+        assert response.status_code == 200
+        assert "www-authenticate" not in response.headers
     assert client.get("/healthz").status_code == 200
-    assert client.get("/", auth=("uat", "bad")).status_code == 401
-    assert client.get("/", auth=gate).status_code == 200
-    assert "no-store" in client.get("/api/b3/status", auth=gate).headers["cache-control"]
-    assert client.get("/api/b3/status", auth=gate).json()["mode"] == "fixture"
-    assert client.post("/api/b3/scans", headers={"X-Deschart-Scan-Token": "m" * 32}).status_code == 401
+    status = client.get("/api/b3/status")
+    assert status.status_code == 200
+    assert status.json()["mode"] == "fixture"
+    assert "www-authenticate" not in status.headers
+    assert client.get("/api/b3/stocks/UATA").status_code == 200
+    assert client.post("/api/b3/scans").status_code == 401
     assert client.post("/api/b3/scans", auth=gate).status_code == 401
-    response = client.post("/api/b3/scans", auth=gate, headers={"X-Deschart-Scan-Token": "m" * 32})
+    response = client.post("/api/b3/scans", headers={"X-Deschart-Scan-Token": "m" * 32})
     assert response.status_code == 503
     assert "Penyimpanan" in response.json()["detail"]
-    assert client.post("/api/b3/eod/trigger", auth=gate).status_code == 404
+    assert client.post("/api/b3/eod/trigger").status_code == 404
 
 
 @pytest.mark.parametrize(("name", "value", "message"), [
