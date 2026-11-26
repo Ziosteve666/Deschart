@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: deschart-cp1
+    runtime: node
+    plan: free
+    numInstances: 1
+    branch: chore/deschart-render-single-service-cp1
+    autoDeployTrigger: "off"
+    buildCommand: npm exec --yes --package=bun@1.4.5 -- bun install --frozen-lockfile && npm run lint && npm run build
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "24.22.3"
