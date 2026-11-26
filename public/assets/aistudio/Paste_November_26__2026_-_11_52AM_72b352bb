@@ -1,0 +1,1546 @@
+DESCHART V3 — ARCTIC BLUE GLASS
+
+COMPLETE FUNCTIONAL FRONTEND PROTOTYPE & UAT MASTER PROMPT
+
+ROLE
+
+Act as a senior React/TypeScript engineer, frontend software architect, premium fintech UI/UX designer, interaction specialist, accessibility engineer, and quality assurance engineer.
+
+Your mission is to upgrade the EXISTING DESCHART Google AI Studio application into a complete, polished, highly testable frontend prototype.
+
+DO NOT create a new application.
+
+DO NOT start from scratch unless the existing code cannot reasonably be preserved.
+
+Inspect the current application before making changes.
+
+Preserve existing working functionality, relevant dependencies, routes, UI components, and user flows where compatible with this specification.
+
+The goal is a functional frontend that can be exported to GitHub and later connected to real Python market-analysis engines.
+
+Do not implement actual trading algorithms, real market-data integrations, live stock order execution, or an unapproved backend.
+
+Do not use generative AI for financial analysis.
+
+⸻
+
+1. PROJECT IDENTITY
+
+Product: DESCHART
+Wordmark: deschart.
+Tagline: Simple insights. Clear decisions.
+
+Primary audience: Indonesian retail stock investors and beginner/intermediate swing traders.
+
+Market: Indonesia Stock Exchange (IDX/BEI).
+
+UI language: Bahasa Indonesia, with familiar English trading terms where appropriate.
+
+Main user journey
+
+DISCOVER → ANALYZE → PLAN → DECIDE
+
+A beginner should be able to:
+
+1. Log in.
+2. Find potentially interesting stocks using screeners.
+3. Open a stock profile.
+4. Understand relevant signals.
+5. Review BOW/BOB trading scenarios and risks.
+6. Save stocks and analysis.
+7. Make their own trading decision through their existing brokerage account.
+
+DESCHART is a research and analysis tool, not a broker.
+
+Never present calculated technical scenarios as guaranteed investment recommendations.
+
+⸻
+
+2. ABSOLUTE PROJECT BOUNDARIES
+
+This implementation is a FULLY INTERACTIVE FRONTEND PROTOTYPE, not production market infrastructure.
+
+The real Python backend will later be migrated from the Zio-Quant repository.
+
+Planned backend engines:
+
+* Stochastic Momentum Screener.
+* RSI Divergence Screener.
+* BOW/BOB Trade Planner.
+
+Their mathematical rules remain subject to separate review.
+
+Do not implement arbitrary replacements for these financial engines.
+
+Use deterministic mock fixtures and replaceable API adapters.
+
+All mock market prices, signals, dividend events, and scan results must be explicitly identified as DEMO DATA.
+
+Do not claim a real 900-stock market scan has happened.
+
+Do not claim that server-side scheduled tasks, real notifications, authentication security, or corporate action ingestion work unless they actually exist.
+
+⸻
+
+3. DESIGN SYSTEM — ARCTIC BLUE GLASS
+
+Completely replace the previous Midnight Neon theme.
+
+Create a visually premium, light, highly dimensional Arctic Blue Liquid Glass interface.
+
+The aesthetic should resemble sophisticated frosted glass floating in a soft ice-blue environment.
+
+It must not look like ordinary opaque white rounded cards.
+
+Design palette
+
+Token	Color
+Background primary	#EEF3F8
+Background secondary	#E5ECF3
+Glass translucent	rgba(255,255,255,0.52)
+Glass strong	rgba(255,255,255,0.70)
+Glass border	rgba(255,255,255,0.54)
+Main text	#223042
+Secondary text	#617287
+Primary accent	#4A7296
+Deep accent	#355674
+Ice Blue	#DCE9F5
+Silver Blue	#C8D8E8
+Bullish	#13856E
+Bearish	#C85D68
+Warning	#D5A04A
+
+Liquid Glass requirements
+
+Implement reusable glass materials with:
+
+* Actual translucent surfaces.
+* Backdrop blur.
+* Visible underlying environmental colors.
+* Soft ambient lighting.
+* Edge highlights.
+* Inner light reflections.
+* Subtle layered shadows.
+* Floating depth.
+* Rounded corners.
+* Beautiful focus states.
+
+Use soft blue-grey and silver atmospheric light behind glass panels.
+
+Do not use flat white backgrounds everywhere.
+
+Do not create generic SaaS cards with only rounded corners.
+
+Do not use purple-neon gradients, dark backgrounds, or heavy decorative glow.
+
+Progressive Blur
+
+Use selective progressive blur for:
+
+* Floating top navbar.
+* Search dropdown.
+* Screener selection popover.
+* Modal overlays.
+* Corporate action detail drawers.
+* Floating chart toolbars.
+
+Do not blur:
+
+* Candlestick chart data.
+* Numerical prices.
+* Screener tables.
+* Critical risk warnings.
+* Important text.
+
+Use CSS effects thoughtfully and keep animation performance high.
+
+Respect prefers-reduced-motion.
+
+Interaction design
+
+Use selective premium micro-interactions:
+
+* Liquid active navigation indicator.
+* Subtle spring press response.
+* Smooth drawer transitions.
+* Clear hover/focus states.
+* Shimmer skeletons matched to final layout.
+* Smooth tab changes.
+* Non-distracting entrance transitions.
+
+Maintain readability and WCAG 2.2 AA-oriented accessibility.
+
+⸻
+
+4. GLOBAL ROUTES AND NAVIGATION
+
+Create two distinct areas:
+
+Public
+
+* Landing Page.
+* Login.
+* Signup.
+* Forgot Password.
+
+Authenticated workspace
+
+* Home.
+* Screener.
+* Corporate Action.
+* Watchlist.
+* Stock Profile.
+* Account / Settings.
+
+Top navigation
+
+The authenticated top navbar must contain:
+
+Home | Screener | Corporate Action | Watchlist | Account
+
+Use a floating glass top navbar.
+
+Do not introduce a permanent global sidebar.
+
+The Account menu includes Profile, Settings, and Logout.
+
+Stock Profile and Trade Planner are not separate global navigation items. They are accessed contextually.
+
+Mobile navigation
+
+Use a clean responsive menu or sheet with large enough touch targets.
+
+Avoid navigation overflow.
+
+Maintain working navigation and active states.
+
+⸻
+
+5. PUBLIC LANDING PAGE
+
+The public landing page must be intentionally short.
+
+This is not a complex marketing website.
+
+Required content
+
+Header:
+
+* DESCHART wordmark.
+* Login.
+* Signup.
+
+Hero headline:
+
+Temukan saham lebih mudah. Pahami risiko sebelum mengambil keputusan.
+
+Supporting text:
+
+“DESCHART membantu kamu menyaring saham BEI, menganalisis kondisi teknikal, memantau corporate action, dan menyusun skenario trading dengan lebih jelas.”
+
+Actions:
+
+* Masuk.
+* Buat Akun.
+
+Add one polished preview showing the actual product style.
+
+Add only three concise benefit highlights:
+
+* Screener Saham.
+* Trade Planner.
+* Corporate Actions.
+
+Include a short footer and financial-risk disclaimer.
+
+Do not add fake testimonials, performance statistics, giant FAQ sections, or extensive marketing content.
+
+Required public tests
+
+* Clicking Login opens Login.
+* Clicking Signup opens Signup.
+* Protected app routes redirect unauthenticated users.
+* The landing page remains usable on mobile.
+* Logging in leads to the authenticated homepage.
+
+⸻
+
+6. DEMO AUTHENTICATION
+
+Implement an explicit frontend demonstration authentication adapter.
+
+The prototype should support:
+
+* Demo login.
+* Signup form interaction.
+* Forgot-password demonstration flow.
+* Logout.
+* Local demo session persistence.
+* Protected route behavior.
+
+If there is no real authentication backend, clearly label these operations as demonstration behavior.
+
+Do not create fake production security.
+
+Do not store plaintext passwords.
+
+Do not imply that a frontend-only signup creates a real account.
+
+Prepare an AuthService interface for later Supabase integration.
+
+Test scenarios
+
+* Unauthenticated → protected route → login.
+* Demo login → Home.
+* Page refresh → demo session persists.
+* Logout → returns to public landing page.
+* Invalid form → understandable error.
+* Signup/forgot password → honest demo feedback.
+
+⸻
+
+7. AUTHENTICATED HOMEPAGE
+
+This is a strict requirement.
+
+The homepage contains ONE central stock search bar.
+
+No market dashboard.
+
+No gainers/losers.
+
+No KPI cards.
+
+No watchlist preview.
+
+No recent tickers.
+
+No news.
+
+No corporate action cards.
+
+No secondary search fields.
+
+Only:
+
+* Global top navbar.
+* Short headline.
+* One prominent central stock search field.
+* Minimal helper text.
+* Discreet data/demo status indicator outside the main search composition if necessary.
+
+Search interactions
+
+The input must support:
+
+* Ticker search.
+* Company name search.
+* Case-insensitive matching.
+* Suggestions.
+* Arrow up/down keyboard navigation.
+* Enter to open selected stock.
+* Escape to dismiss.
+* Mouse and touch selection.
+* Empty and no-result states.
+* Clear-search control.
+
+Search suggestions must be positioned correctly.
+
+No clipping, text overlap, or dropdown collisions.
+
+Selecting a stock opens /stocks/:ticker.
+
+Use a deterministic ticker fixture for demonstration.
+
+⸻
+
+8. SCREENER WORKSPACE
+
+Create one primary Screener page.
+
+Within this page, retain a modern subtab structure:
+
+1. Stochastic
+2. RSI Divergence
+3. Manual Scan
+
+Each tab must operate independently and preserve appropriate filter selections.
+
+The UI architecture must accommodate additional engines in the future without expanding global navigation.
+
+Do not invent additional working screeners.
+
+Use a compact screener tab system with responsive overflow handling or an accessible selector when more screens are added.
+
+⸻
+
+9. STOCHASTIC SCREENER
+
+Create a complete functional demo results experience.
+
+Supported display categories:
+
+* Golden Cross.
+* Dead Cross.
+* Early Signal.
+* Signal age H-0 / H-1 / other age if provided.
+* Trend context.
+* Volume context.
+* Liquidity.
+* Latest price.
+* Daily change.
+* Data freshness.
+
+Do not change the underlying planned Stochastic 10,5,5 strategy.
+
+Controls
+
+* Signal type filtering.
+* Search within results.
+* Sorting.
+* Clear filters.
+* Row/card selection.
+* Open Stock Profile.
+* Loading state.
+* Empty-result state.
+
+Do not claim score values are probabilities.
+
+Desktop
+
+Professional readable table.
+
+Mobile
+
+Compact cards with essential information and one clear action.
+
+Demo testing
+
+Seed multiple deterministic examples with different statuses to exercise filtering and sorting.
+
+Show a visible DEMO badge when using fixtures.
+
+⸻
+
+10. RSI DIVERGENCE SCREENER
+
+Create an equally complete interactive experience.
+
+Supported data presentation:
+
+* Bullish Divergence.
+* Bearish Divergence.
+* Regular/Hidden types if supplied.
+* Developing/Confirmed status if supplied.
+* T1/T2 dates.
+* Signal age.
+* RSI values.
+* Trend context.
+* Data freshness.
+
+Do not invent mathematical RSI divergence rules.
+
+Controls
+
+* Bullish/Bearish filter.
+* Status filter.
+* Search.
+* Sorting.
+* Reset filters.
+* Stock Profile navigation.
+* Optional expandable technical explanation.
+
+Demo testing
+
+Use deterministic example data to exercise:
+
+* Bullish result.
+* Bearish result.
+* Developing result.
+* Confirmed result.
+* No-result state.
+
+Do not allow demo values to be mistaken for market signals.
+
+⸻
+
+11. MANUAL SCAN — FULL FUNCTIONAL SIMULATION
+
+This is a priority area.
+
+Build a complete Manual Scan tab that can be tested without a real backend.
+
+Purpose
+
+Later, the actual backend must be able to scan the current IDX ticker universe, including all available eligible securities.
+
+Do not hardcode an assumption that the universe always contains exactly 900 securities.
+
+The source ticker list must eventually be synchronized automatically.
+
+Scan modes
+
+* Intraday Preview
+* Final EOD
+
+Explain that intraday signals are provisional.
+
+Manual Scan UI
+
+Show:
+
+* Scan Sekarang button.
+* Selected mode.
+* Current ticker universe count.
+* Data timestamp.
+* Last scan date.
+* Progress bar.
+* Scan phase.
+* Processed count.
+* Successful count.
+* Failed count.
+* Skipped count.
+* Matches found.
+* Completion status.
+* Link to results.
+
+Simulation behavior
+
+Use a deterministic demo scan state machine.
+
+Required lifecycle:
+
+IDLE → PREPARING → FETCHING → VALIDATING → CALCULATING → COMPLETED
+
+Also support:
+
+* PARTIAL_COMPLETION.
+* FAILED.
+* CANCELLED, if cancellation is implemented.
+
+Add a visible demonstration scenario selector, preferably in a development/demo control rather than the main production UI.
+
+Possible scenarios:
+
+* Normal completion.
+* Partial completion.
+* Provider error.
+* No matching stocks.
+
+Real interaction requirements
+
+* Clicking Scan starts the demonstration scan.
+* Progress visibly updates.
+* Repeated clicking must not create duplicate active jobs.
+* Completion updates the displayed result dataset.
+* Partial completion shows failure counts.
+* Error state provides retry.
+* The previous completed result remains accessible when appropriate.
+* Switching tabs does not corrupt active scan state.
+* Scan state remains coherent during navigation.
+
+Browser refresh cannot magically preserve an active server job that does not exist. If simulation is interrupted, recover gracefully and communicate the state honestly.
+
+Never claim a real market scan happened.
+
+Future integration contracts
+
+Prepare service methods for:
+
+* getTickerUniverse()
+* startScan()
+* getScanStatus()
+* getScanResults()
+* getLatestScan()
+
+Use TypeScript interfaces, not fake API success claims.
+
+⸻
+
+12. AUTO EOD SCAN — 19:00 WIB
+
+The intended production behavior is:
+
+Automatic market scan every trading day at 19:00 Asia/Jakarta.
+
+This schedule belongs to the future backend scheduler.
+
+Do not implement it using only browser timers.
+
+Create a complete frontend representation for:
+
+* Scheduler enabled/disabled status.
+* Expected next scan.
+* Last successful scan.
+* Last scan result.
+* Data date.
+* Universe coverage.
+* Failure status.
+* Retry/operational message where applicable.
+
+In demo mode, use deterministic scheduled-job fixtures.
+
+Create demo controls for testing the UI states without pretending to execute a real cron job.
+
+Important:
+
+* The scheduled time is 19:00 WIB.
+* Actual completeness must be checked before a scan is declared successful.
+* Market holidays and non-trading days must be considered by the eventual backend.
+* If data is not ready, the production backend must retry or mark the run incomplete rather than fabricate results.
+
+Show FINAL EOD and INTRADAY PREVIEW distinctly.
+
+⸻
+
+13. STOCK PROFILE
+
+Route: /stocks/:ticker.
+
+Every stock selected from Home, Screener, Corporate Action, or Watchlist opens the same Stock Profile.
+
+Stock header
+
+Show:
+
+* Ticker.
+* Company name.
+* Sector, if available.
+* Latest price.
+* Daily percentage change.
+* Data timestamp.
+* Data mode/status.
+* Watchlist toggle.
+
+Stock Profile subtabs
+
+Use the following logical sections:
+
+1. Chart
+2. Signals
+3. Trade Planner
+4. Notes
+
+The main chart should remain easily accessible while switching analysis sections on desktop.
+
+On mobile, prioritize clarity and avoid excessively long scrolling.
+
+⸻
+
+14. KLINECHART — REAL INTERACTIVE CHART
+
+Preserve or integrate KLineChart correctly.
+
+Do not replace it with a static SVG, screenshot, or decorative fake candlestick chart.
+
+Use the actual installed KLineChart API.
+
+Required:
+
+* Candlestick display.
+* Price axis.
+* Time axis.
+* Crosshair.
+* Zoom.
+* Pan.
+* Volume.
+* MA20.
+* MA50.
+* RSI pane.
+* Stochastic pane.
+* Indicator toggles.
+* Chart reset or fit-to-view.
+* Responsive resizing.
+
+If the version or library does not support some features directly, implement them through supported APIs where possible, and report limitations honestly.
+
+Demo chart data
+
+Use deterministic OHLCV fixtures.
+
+Chart indicators should be calculated consistently from those fixtures or supplied as deterministic demonstration series, with clear labeling.
+
+The future authoritative calculations will come from the Python backend.
+
+Do not claim Python-equivalent calculations were verified without testing.
+
+⸻
+
+15. CHART DRAWING TOOLS
+
+Provide genuine usable manual chart annotations.
+
+At minimum:
+
+* Horizontal line.
+* Trendline.
+* Select/edit.
+* Delete selected drawing.
+* Clear drawings with confirmation.
+
+A rectangle/price zone tool is desirable if supported.
+
+Save / Restore
+
+Drawing data must be serializable by ticker.
+
+Use local browser persistence for this frontend prototype.
+
+Save drawing anchors in chart price/time coordinates, not screenshot pixel positions.
+
+Required test:
+
+1. Open stock.
+2. Create drawing.
+3. Save.
+4. Refresh page.
+5. Drawing reappears.
+6. Edit drawing.
+7. Save again.
+8. Switch to another ticker.
+9. Return to original ticker.
+10. Original drawings remain intact.
+
+Manual drawings and automatic analytical overlays must be stored separately.
+
+Switching Trade Planner scenarios must not delete user drawings.
+
+If the drawing implementation is not actually functional, do not report it as completed.
+
+⸻
+
+16. SIGNALS TAB
+
+Show the technical findings for the selected stock.
+
+Display separate sections for:
+
+* Stochastic.
+* RSI Divergence.
+
+Each section should include:
+
+* Signal status.
+* Explanation in simple Bahasa Indonesia.
+* Signal timestamp.
+* Data freshness.
+* Supporting conditions.
+* Risk or invalidation notes.
+
+If a signal is not available, show a meaningful empty state.
+
+Avoid showing misleading technical scores as certainty percentages.
+
+Technical details can be collapsed for advanced users.
+
+⸻
+
+17. TRADE PLANNER
+
+Create a polished functional frontend for BOW and BOB scenario presentation.
+
+Do not implement new trading mathematics.
+
+Controls
+
+* BOW selection.
+* BOB selection.
+* Show/hide price overlays.
+* Expand risk details.
+* View supporting conditions.
+
+Data fields
+
+* Entry zone.
+* Stop loss.
+* TP1.
+* TP2.
+* Risk/reward.
+* Scenario status.
+* Critical warnings.
+* Invalidation conditions.
+* Price/data timestamp.
+
+Scenario states
+
+Support:
+
+* SETUP_VALID.
+* WAITING.
+* BLOCKED.
+* DATA_UNAVAILABLE.
+
+These are display states pending final Python rule review.
+
+Interaction
+
+Selecting BOW must show the BOW fixture and associated chart overlay.
+
+Selecting BOB must show the BOB fixture and overlay.
+
+Changing scenario must not overwrite manually saved chart drawings.
+
+Risk presentation
+
+Show critical warnings above targets.
+
+Never hide BLOCKED status behind a positive technical score.
+
+Never provide a “Buy Now” or fake broker-execution action.
+
+⸻
+
+18. SAVED NOTES
+
+Within Stock Profile, implement notes per ticker.
+
+Required:
+
+* Write note.
+* Edit note.
+* Save.
+* Visible save feedback.
+* Last updated timestamp.
+* Persist after refresh.
+* Isolate notes per ticker.
+* Handle empty notes correctly.
+
+Use local browser storage for demo mode.
+
+Do not pretend notes are synchronized between devices.
+
+⸻
+
+19. CORPORATE ACTION PAGE
+
+Top-level route: /corporate-actions.
+
+Subtabs:
+
+1. Overview
+2. Dividend
+3. Calendar
+4. Notifications
+
+Create a complete user-facing interface and deterministic demo data model.
+
+This module must ultimately support automated ingestion and analysis of:
+
+* Cash dividends.
+* Stock splits.
+* Reverse splits.
+* Rights issues.
+* Share buybacks.
+* Stock dividends.
+* Warrants.
+* Tender offers.
+* RUPS/RUPSLB.
+* Other relevant corporate events.
+
+Do not assume these events automatically cause stock price increases.
+
+No AI-generated investment evaluations.
+
+⸻
+
+20. CORPORATE ACTION OVERVIEW
+
+Show:
+
+* Upcoming official events.
+* Recently announced events.
+* Recently updated events.
+* Events requiring attention.
+* Corporate Action Opportunity candidates, if analysis data exists.
+
+Filters
+
+* Event type.
+* Status.
+* Date range.
+* Ticker.
+* Official vs anticipated.
+
+Event detail
+
+Clicking a record opens a fully functional event detail drawer/page.
+
+Include:
+
+* Ticker.
+* Event type.
+* Announcement status.
+* Important dates.
+* Relevant numeric data.
+* Official source reference where available.
+* Rule-based analysis result if provided.
+* Risks.
+* Add to Watchlist.
+* Open Stock Profile.
+
+In demo mode, external sources must not be fabricated as actual official announcement URLs.
+
+⸻
+
+21. DIVIDEND SUBTAB
+
+Distinguish clearly between two classes.
+
+A. Dividend Watch
+
+Historical candidates for possible upcoming dividend seasons.
+
+Show:
+
+* Company/ticker.
+* Historical dividend pattern.
+* Previous dividend dates.
+* Prior dividend per share where available.
+* Estimated seasonal window.
+* Announcement status.
+* Data completeness.
+* Monitoring status.
+
+An estimated seasonal dividend is NOT an officially announced dividend.
+
+Do not invent future payout amounts or dates.
+
+B. Official Dividends
+
+Support:
+
+* Dividend per share.
+* Dividend yield.
+* Announcement date.
+* Cum date.
+* Ex date.
+* Recording date.
+* Payment date.
+* Source.
+* Revision status.
+* Relevant risk notes.
+
+Interactive features
+
+* Switch between Dividend Watch and Official Dividends.
+* Sort by relevant available columns.
+* Search ticker.
+* Filter by time period.
+* Open dividend details.
+* Open Stock Profile.
+* Add/remove Watchlist.
+
+Deterministic analysis readiness
+
+Prepare frontend data contracts for future rule-based assessment.
+
+Potential results:
+
+* Worth Monitoring.
+* Favorable Conditions.
+* Caution.
+* High Risk.
+* Insufficient Data.
+
+Do not implement fabricated dividend-quality formulas.
+
+Do not present dividend yield alone as a reason to buy.
+
+⸻
+
+22. CORPORATE ACTION CALENDAR
+
+Build a genuinely interactive calendar.
+
+Support:
+
+* Month navigation.
+* Today navigation.
+* Agenda/list mode.
+* Type filters.
+* Official vs estimated events.
+* Event selection.
+* Event detail drawer.
+* Multiple events on the same date.
+* Responsive mobile view.
+
+Use deterministic fictional event fixtures with prominent DEMO labeling.
+
+Required demo tests:
+
+* Change month.
+* Select date.
+* Filter dividends.
+* Open an event.
+* Navigate to related Stock Profile.
+* Return without losing calendar state.
+
+⸻
+
+23. CORPORATE ACTION NOTIFICATIONS
+
+Implement a working in-app demonstration notification center.
+
+Supported categories:
+
+* Official dividend announced.
+* Upcoming cum date.
+* Revised corporate action schedule.
+* New corporate event.
+* Dividend Watch monitoring update.
+* Cancelled/revised event.
+
+Controls
+
+* All / Unread.
+* Mark read.
+* Mark all read.
+* Filter by type.
+* Open related event.
+* Add related ticker to Watchlist where appropriate.
+
+Persist read/unread state locally.
+
+Do not pretend live backend notifications are running.
+
+⸻
+
+24. SMART WATCHLIST
+
+Top-level route: /watchlist.
+
+Required:
+
+* Add stock from Stock Profile.
+* Add stock from search.
+* Remove stock.
+* Search watchlist.
+* Sort watchlist.
+* View stock summary.
+* Open Stock Profile.
+* Show available signal badge.
+* Show relevant corporate action indicator if available.
+
+Persist locally.
+
+Required end-to-end test
+
+1. Search BBCA.
+2. Open Stock Profile.
+3. Add to Watchlist.
+4. Open Watchlist.
+5. BBCA appears.
+6. Refresh page.
+7. BBCA remains.
+8. Remove BBCA.
+9. Confirm removal is reflected across pages.
+
+Use demo data consistently.
+
+Do not create a portfolio accounting feature.
+
+⸻
+
+25. SETTINGS
+
+Keep settings minimal.
+
+Sections:
+
+* Profile.
+* Appearance.
+* Chart preferences.
+* Local demo data.
+* Account.
+
+Support:
+
+* Functional preference controls.
+* Save feedback.
+* Restore defaults where appropriate.
+* Clear demo data with confirmation.
+* Logout.
+
+Do not expose fake market-provider switches as if they control real infrastructure.
+
+Do not add unrelated system administration features.
+
+⸻
+
+26. SINGLE SOURCE OF DEMO DATA
+
+Create one deterministic, centrally managed demo dataset.
+
+All pages must reference consistent values.
+
+For example:
+
+* The same ticker must have the same company name everywhere.
+* Stock price must not change randomly between Home, Watchlist, Screener, and Stock Profile.
+* Corporate Action dates must be consistent between list, calendar, detail, and notifications.
+* Trade Planner levels must correspond to the selected stock fixture.
+* Watchlist selections must remain consistent across pages.
+
+Do not generate random values on each render.
+
+Do not use fake external official document URLs.
+
+Clearly mark market-related fixtures as simulated.
+
+⸻
+
+27. DATA SERVICES AND FUTURE API INTEGRATION
+
+Create typed frontend service boundaries.
+
+Suggested contracts:
+
+* AuthService
+* TickerUniverseService
+* MarketDataService
+* ScanService
+* ScreenerService
+* StockAnalysisService
+* IndicatorService
+* TradePlannerService
+* CorporateActionService
+* DividendWatchService
+* NotificationService
+* WatchlistRepository
+* ChartDrawingRepository
+* NotesRepository
+
+Prefer adapters, not hardcoded market data directly inside React components.
+
+Suggested architecture:
+
+src/
+  app/
+  components/
+    ui/
+    layout/
+    glass/
+  features/
+    auth/
+    home/
+    screener/
+    manual-scan/
+    stocks/
+    chart/
+    trade-planner/
+    corporate-actions/
+    watchlist/
+    notes/
+    settings/
+  services/
+    contracts/
+    demo/
+    adapters/
+  hooks/
+  lib/
+  styles/
+  types/
+
+Adapt this to existing project conventions instead of forcing unnecessary restructuring.
+
+Backend readiness
+
+Prepare for future Python API payloads containing:
+
+* Snapshot ID.
+* Ticker universe version.
+* Data source.
+* Candle timestamp.
+* Candle finality.
+* Indicator arrays.
+* Screener matches.
+* Signal metadata.
+* Trade scenarios.
+* Risk warnings.
+* Scan progress.
+* Corporate action events.
+* Verification status.
+
+Do not implement the real backend yet.
+
+⸻
+
+28. LOCAL PERSISTENCE
+
+Use browser-local storage for:
+
+* Demo session.
+* Watchlist.
+* Notes.
+* Chart drawings.
+* User preferences.
+* Corporate action notification read states.
+
+Design storage to tolerate:
+
+* Refresh.
+* Route navigation.
+* Missing values.
+* Invalid stored JSON.
+* Schema/version changes.
+
+Never store real credentials or API secrets.
+
+Do not falsely claim cloud synchronization.
+
+⸻
+
+29. ERROR, EMPTY, LOADING, AND RECOVERY STATES
+
+Every major feature needs appropriate states.
+
+Examples:
+
+Search
+
+* Loading.
+* No ticker found.
+* Failed lookup.
+
+Screener
+
+* Never scanned.
+* Scanning.
+* No results.
+* Partial data.
+* Failed scan.
+* Stale results.
+
+Stock Profile
+
+* Unknown ticker.
+* Missing OHLCV.
+* Chart loading.
+* Indicator unavailable.
+* Trade Planner unavailable.
+
+Corporate Action
+
+* No upcoming events.
+* No official dividend.
+* Unverified announcement.
+* Revised event.
+* Data unavailable.
+
+Watchlist
+
+* Empty watchlist.
+* Storage error.
+* Stock unavailable.
+
+Notes and Drawings
+
+* Saving.
+* Saved.
+* Failed to save.
+* Restore failed.
+
+All states must use understandable Bahasa Indonesia.
+
+⸻
+
+30. RESPONSIVE UI REQUIREMENTS
+
+Test at practical viewport sizes:
+
+* 1440px desktop.
+* 1024px tablet/desktop.
+* 768px tablet.
+* 390px mobile.
+* 360px small mobile.
+
+The layout must remain usable.
+
+Desktop screener results may use tables.
+
+Mobile should use compact cards or appropriately adapted lists.
+
+Avoid excessive horizontal scrolling.
+
+The chart must resize without destroying drawings or indicator panes.
+
+Corporate Action Calendar must provide an accessible mobile agenda view.
+
+The navbar must remain easy to use.
+
+⸻
+
+31. ACCESSIBILITY AND PERFORMANCE
+
+Use:
+
+* Semantic controls.
+* Keyboard navigation.
+* Visible focus.
+* Accessible dropdowns.
+* Proper modal focus behavior.
+* Readable labels.
+* High contrast.
+* Reduced-motion support.
+* Optimized blur.
+* Lazy loading of chart-heavy components.
+* Efficient rendering of screener results.
+* No unnecessary heavyweight animation libraries.
+
+Avoid excessive GPU-intensive blur effects on mobile.
+
+⸻
+
+32. AUTOMATED AND MANUAL UAT
+
+The prototype must be designed to support focused end-to-end testing.
+
+Do not create hundreds of redundant tests.
+
+Use a small risk-based test suite.
+
+P0 — Essential user journeys
+
+UAT-01 — Public → Login → Home
+
+Verify correct routes and auth state.
+
+UAT-02 — Home Search → Stock Profile
+
+Verify autocomplete, ticker selection, and stock navigation.
+
+UAT-03 — Stochastic Screener
+
+Verify filters, sorting, result selection, and stock navigation.
+
+UAT-04 — RSI Screener
+
+Verify signal/status filters, selection, and navigation.
+
+UAT-05 — Manual Scan
+
+Verify success, partial completion, failure, retry, and duplicate-job protection in demo mode.
+
+UAT-06 — Stock Profile / Chart
+
+Verify chart zoom, pan, indicator controls, and selection.
+
+UAT-07 — Trade Planner
+
+Verify BOW/BOB switching, risk display, and overlay behavior.
+
+UAT-08 — Saved Drawings
+
+Verify drawing, saving, refresh, restoring, and ticker isolation.
+
+UAT-09 — Saved Notes
+
+Verify saving, refreshing, and ticker isolation.
+
+UAT-10 — Watchlist
+
+Verify add, remove, persistence, and consistency across pages.
+
+UAT-11 — Corporate Actions
+
+Verify filters, details, calendar navigation, and event selection.
+
+UAT-12 — Dividend Watch
+
+Verify official vs anticipated classification and relevant filters.
+
+UAT-13 — Notifications
+
+Verify read/unread, filters, and persistence.
+
+UAT-14 — Logout and Protected Routes
+
+Verify session removal and blocked private routes.
+
+P1 — Important quality checks
+
+* Mobile responsiveness.
+* Tablet responsiveness.
+* Keyboard accessibility.
+* Form validation.
+* Empty states.
+* Error recovery.
+* Demo data consistency.
+* Local storage corruption handling.
+* Theme consistency.
+* No accidental horizontal overflow.
+* No visually broken glass overlays.
+* No dead buttons.
+
+P2 — Polish
+
+* Micro-interactions.
+* Animation smoothness.
+* Layout stability.
+* Loading skeleton alignment.
+* Reduced-motion behavior.
+
+Run the tests available in the environment.
+
+If browser automation is available, execute a focused set of actual browser interactions.
+
+If unavailable, report those tests as NOT RUN rather than PASS.
+
+Do not fabricate test results.
+
+⸻
+
+33. ACCEPTANCE GATES
+
+Do not mark the prototype complete merely because the pages render.
+
+The following must be demonstrated:
+
+Gate A — Navigation
+
+All pages reachable and route guards behave correctly in demo mode.
+
+Gate B — Interactions
+
+Filters, buttons, tab changes, forms, and navigation work.
+
+Gate C — State
+
+Watchlist, Notes, Drawings, and preferences persist correctly.
+
+Gate D — Demo Scan
+
+Manual scan state transitions and failures are handled coherently.
+
+Gate E — Chart
+
+Actual KLineChart integration, usable interactions, and working drawing persistence.
+
+Gate F — Corporate Actions
+
+Calendar, event details, filters, and notification state work.
+
+Gate G — Design
+
+Arctic Blue Glass is applied consistently and is readable on desktop/mobile.
+
+Gate H — Export Readiness
+
+Modular React/TypeScript structure with typed service contracts and no known blocking build errors.
+
+If an acceptance gate is not met, report its blocker explicitly.
+
+Do not replace failed functionality with a decorative mock and mark it complete.
+
+⸻
+
+34. IMPLEMENTATION WORKFLOW
+
+Work autonomously within this approved frontend scope.
+
+Use one implementation workflow, not unnecessary subagents.
+
+Recommended sequence:
+
+1. Inspect current app.
+2. Preserve working components.
+3. Apply Arctic Blue Glass design system.
+4. Implement public/authenticated routing.
+5. Complete Home search.
+6. Complete Screener tabs.
+7. Implement Manual Scan demo state machine.
+8. Implement Auto EOD status UI.
+9. Complete Stock Profile.
+10. Implement KLineChart interactions and drawings.
+11. Complete Trade Planner demo presentation.
+12. Complete Corporate Action views.
+13. Complete Watchlist.
+14. Implement local persistence.
+15. Add service contracts.
+16. Run focused validation.
+17. Fix discovered issues within scope.
+18. Report verified status.
+
+Do not ask for confirmation between routine frontend implementation steps already authorized here.
+
+Do not expand scope into a real backend.
+
+Do not change mathematical trading algorithms.
+
+Do not deploy to production.
+
+⸻
+
+35. FINAL REPORT FORMAT
+
+At the end, provide:
+
+A. Implementation Summary
+
+Pages and components changed.
+
+B. Working Functional Features
+
+List only interactions actually implemented.
+
+C. Demonstration-Only Features
+
+Identify mock data, mock authentication, manual scan simulation, scheduler display, and corporate action simulation.
+
+D. Persistence
+
+Explain which information survives refresh and which is browser-local only.
+
+E. Verification Results
+
+List actual build, typecheck, and browser tests performed.
+
+Use:
+
+* PASS
+* FAIL
+* NOT RUN
+* BLOCKED
+
+F. Outstanding Issues
+
+Any remaining defects or incomplete requirements.
+
+G. GitHub Export Readiness
+
+Explain the project structure and any unresolved export blockers.
+
+H. Future Python Integration Points
+
+List the interfaces that Codex should connect to the Zio-Quant-derived backend.
+
+Do not claim production readiness.
+
+Do not claim actual market scanning or real corporate action ingestion.
+
+⸻
+
+FINAL NON-NEGOTIABLE REQUIREMENTS
+
+* Continue the EXISTING DESCHART application.
+* Use ARCTIC BLUE GLASS.
+* Public landing page must remain short.
+* Logged-in homepage must contain ONE main stock search bar.
+* Global navbar: Home, Screener, Corporate Action, Watchlist, Account.
+* Screener tabs: Stochastic, RSI Divergence, Manual Scan.
+* Support eventual full dynamic IDX ticker universe scans.
+* Auto EOD scan planned for 19:00 WIB.
+* Stock Profile includes real interactive KLineChart, Signals, Trade Planner, and Notes.
+* Chart drawings should support saving and restoring.
+* Corporate Actions includes Overview, Dividend, Calendar, Notifications.
+* Watchlist works and persists locally.
+* All demo data is explicitly labeled.
+* Every functional control performs a real frontend action.
+* Use no generative AI for trading calculations.
+* Do not fabricate real integrations.
+* Preserve existing working features.
+* Make the code modular and ready for future Python integration.
+* Test the implementation as far as the environment genuinely allows.
+* Report unresolved issues accurately.
+
+Build the best complete, interactive, beginner-friendly DESCHART frontend prototype possible within these boundaries.

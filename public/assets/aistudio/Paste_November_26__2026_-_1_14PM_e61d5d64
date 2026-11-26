@@ -1,0 +1,1540 @@
+# DESCHART — MEMBERSHIP, FREE TRIAL, VIP PAYMENT & DEVELOPER HEADQUARTER
+
+## 0. EXECUTION INSTRUCTIONS
+
+You are a senior React/TypeScript engineer, premium fintech UI/UX designer, product architect, and application security specialist.
+
+**IMPORTANT: UPDATE THE EXISTING DESCHART APPLICATION. DO NOT CREATE A NEW APP.**
+
+The existing application already has:
+
+- A minimal homepage with one large stock search bar.
+- A floating top navigation bar.
+- Home.
+- Screener.
+- Corporate Action.
+- Watchlist.
+- Account dropdown.
+- Profile and Settings.
+- Existing stock-analysis and research features.
+- An established visual design.
+
+Preserve these features.
+
+This task is specifically about extending the existing application with:
+
+1. Public user signup.
+2. A 3-day full-feature free trial.
+3. Automatic expiry and feature locking.
+4. VIP membership and payment pages.
+5. Four configurable VIP subscription durations.
+6. VIP badges and membership information.
+7. Developer-only Headquarter.
+8. VIP pricing management.
+9. User membership administration.
+10. Discount vouchers.
+11. Free VIP membership vouchers.
+12. Integration-ready backend architecture.
+
+Do not modify stock screening mathematics, chart calculations, Trade Planner rules, or corporate action algorithms.
+
+Do not rewrite unrelated components.
+
+Reuse the existing theme and design system.
+
+Do not introduce a new global navigation item for Headquarter or VIP.
+
+The goal is a cohesive upgrade to the current DESCHART application.
+
+---
+
+# 1. BUSINESS MODEL — FINAL PRODUCT RULES
+
+DESCHART uses a simple membership model:
+
+**3-DAY FREE TRIAL → VIP MEMBERSHIP**
+
+Every newly registered eligible user receives 72 hours of full access to the application's member features.
+
+During those first 72 hours:
+
+- All Screener features are available.
+- Stock Profile is available.
+- Trade Planner is available.
+- Manual Scan controls are available.
+- Corporate Actions is available.
+- Dividend Watch is available.
+- Corporate Action Calendar is available.
+- Smart Watchlist is available.
+- Chart and Notes functionality is available.
+- Other existing member-facing features are available.
+
+After the free trial expires:
+
+- The user's account remains active.
+- The user can still log in.
+- The user can access Profile.
+- The user can access Settings, where appropriate.
+- The user can view VIP Membership.
+- The user can redeem an eligible voucher.
+- All protected stock-analysis and research functionality is locked until VIP becomes active.
+
+Do not delete saved watchlists, charts, or notes when a trial expires.
+
+The user regains access to their existing saved information after activating VIP.
+
+The account must not be automatically deleted because the trial ended.
+
+Do not implement free trial extensions from logout/login, refreshing, or clearing browser storage.
+
+Trial eligibility and trial expiration must eventually be enforced by a trusted backend.
+
+---
+
+# 2. MEMBERSHIP STATES
+
+Define explicit membership states.
+
+Recommended model:
+
+- `TRIAL_ACTIVE`
+- `TRIAL_EXPIRED`
+- `VIP_ACTIVE`
+- `VIP_EXPIRED`
+
+Also support operational states such as:
+
+- Suspended account.
+- Disabled account.
+- Membership data unavailable.
+
+A suspended account must not receive access merely because it has remaining VIP time.
+
+An unavailable membership service must not silently default to VIP.
+
+The active membership state should be derived from trusted backend entitlements and timestamps.
+
+Do not use only a frontend boolean such as `isVip` as the security authority.
+
+### Access matrix
+
+| Feature | Trial Active | VIP Active | Expired |
+|---|---|---|---|
+| Home stock search | Yes | Yes | Locked |
+| Screener | Yes | Yes | Locked |
+| Manual Scan | Yes | Yes | Locked |
+| Stock Profile | Yes | Yes | Locked |
+| Trade Planner | Yes | Yes | Locked |
+| Corporate Actions | Yes | Yes | Locked |
+| Watchlist | Yes | Yes | Locked |
+| Saved Charts & Notes | Yes | Yes | Locked |
+| Profile | Yes | Yes | Yes |
+| Settings | Yes | Yes | Limited |
+| VIP Membership | Yes | Yes | Yes |
+| Voucher redemption | Yes | Yes | Yes |
+| Logout | Yes | Yes | Yes |
+
+Public unauthenticated users may access only public marketing and authentication pages.
+
+Do not allow expired members to use protected API endpoints through direct requests, even if the UI hides the feature.
+
+---
+
+# 3. SIGNUP & FREE TRIAL ACTIVATION
+
+Create or update the existing authentication flow.
+
+### Signup
+
+Allow new users to create their own accounts.
+
+Recommended signup methods when supported by the actual authentication provider:
+
+- Email/password.
+- Google login.
+
+Do not claim OAuth works unless it has been integrated and verified.
+
+Once an eligible user's account is created through the trusted authentication system:
+
+- Establish their account identity.
+- Initialize their free trial server-side.
+- Record trial start time.
+- Record trial expiration time.
+- Initialize membership state.
+- Show remaining trial time inside Profile and Account.
+
+The 72-hour period starts from the trusted account activation timestamp, not from whenever the user opens the homepage.
+
+Use a consistent timezone-safe stored timestamp, preferably UTC, and display dates in WIB.
+
+Do not allow multiple trial grants through duplicate profile creation.
+
+Use a durable unique user identity.
+
+Do not treat an unverified email address as sufficient proof of identity.
+
+Implement appropriate email verification and anti-abuse controls when actual authentication is integrated.
+
+### Demo mode
+
+If a real authentication backend is not currently connected, create a clearly labeled demo adapter.
+
+The demo adapter may simulate trial status for UI testing, but it must not claim to provide secure eligibility enforcement.
+
+Keep it replaceable with a real authentication and entitlement implementation later.
+
+---
+
+# 4. GLOBAL TOP NAVIGATION
+
+Preserve the current top navigation:
+
+**DESCHART | Home | Screener | Corporate Action | Watchlist | Account**
+
+Do not add VIP or Headquarter directly to the top navbar.
+
+Do not add a sidebar.
+
+Keep the existing floating rounded navbar and responsive layout.
+
+The homepage must still contain only one central stock search field.
+
+Introduce a subtle membership indicator in the right-side account area.
+
+For example:
+
+- Trial users: `Trial · 2 hari lagi`
+- VIP users: `VIP`
+- Expired users: `Trial Berakhir`
+
+Keep this compact.
+
+Avoid excessively bright promotional badges or distracting countdown animation.
+
+---
+
+# 5. ACCOUNT DROPDOWN — REVISED
+
+The existing Account dropdown is located in the top-right navbar.
+
+Preserve this position.
+
+Update its structure.
+
+### Standard user
+
+Account header:
+
+- Display name.
+- Email address.
+- Membership status.
+- Remaining trial time or VIP expiration information.
+
+Menu:
+
+1. Profile
+2. VIP Membership
+3. Settings
+4. Logout
+
+### Developer account
+
+The developer account sees the same menu with one additional protected item:
+
+1. Profile
+2. VIP Membership
+3. Settings
+4. Headquarter
+5. Logout
+
+Place Headquarter BELOW Settings and ABOVE Logout.
+
+Use a subtle shield or control-center icon.
+
+Do not use a shopping cart icon for VIP plans.
+
+Recommended icons:
+
+- Profile: UserRound
+- VIP Membership: Crown
+- Settings: Settings
+- Headquarter: ShieldCheck
+- Logout: LogOut
+
+The dropdown should remain visually consistent with the rest of DESCHART.
+
+Ensure keyboard accessibility, touch support, and correct closing behavior.
+
+### Critical security requirement
+
+Headquarter must be authorized using a trusted administrator role.
+
+Developer email addresses may be configured through a secure backend bootstrap or allowlist, but frontend email comparisons are not sufficient authorization.
+
+Do not expose the complete developer email list in the browser bundle.
+
+Do not grant admin privileges based on user-editable profile fields.
+
+The frontend should display Headquarter only if the authenticated backend session includes verified administrative authorization.
+
+All Headquarter API calls must independently enforce that authorization server-side.
+
+---
+
+# 6. PROFILE PAGE — MEMBERSHIP STATUS
+
+Upgrade the existing Profile page.
+
+Keep the layout clean, professional, and relatively compact.
+
+Include:
+
+## 6.1 Basic profile
+
+- Display name.
+- Email.
+- Account creation date.
+- Authentication provider, if known.
+- Account status.
+
+## 6.2 Membership card
+
+Show the current membership.
+
+### Trial Active
+
+Display:
+
+- **Free Trial**
+- Time remaining.
+- Trial start date.
+- Trial expiration date.
+- Full feature access status.
+
+Provide a clear action:
+
+**Lihat Paket VIP**
+
+### Trial Expired
+
+Display:
+
+- **Masa Trial Berakhir**
+- Trial expiration date.
+- Explanation that saved user information remains preserved.
+- Button: **Aktifkan VIP**
+
+### VIP Active
+
+Display:
+
+- Premium VIP badge.
+- **DESCHART VIP**
+- Membership start date.
+- Expiration date.
+- Remaining membership time.
+- Membership source where useful: Purchase, Voucher, or Admin Grant.
+- Button: **Perpanjang VIP**
+
+### VIP Expired
+
+Display:
+
+- **VIP Berakhir**
+- Expiration date.
+- Button: **Perpanjang VIP**
+
+Do not display user-facing technical database fields.
+
+Use understandable Bahasa Indonesia.
+
+---
+
+# 7. VIP BADGE DESIGN
+
+Create a premium DESCHART VIP badge.
+
+Use a restrained gold/champagne accent compatible with the current design system.
+
+The badge should look premium without appearing like a gaming reward.
+
+Suggested presentation:
+
+- Small crown icon.
+- `VIP` text.
+- Refined champagne/gold highlight.
+- Soft glow or subtle gradient.
+- Rounded premium capsule.
+
+Show VIP badge in:
+
+- Account dropdown.
+- Profile header.
+- Membership card.
+
+Only show the badge when the verified membership state is `VIP_ACTIVE`.
+
+A developer role alone must not automatically imply a paid VIP subscription.
+
+Developer access and VIP status are separate concepts.
+
+---
+
+# 8. VIP MEMBERSHIP PAGE
+
+Create route:
+
+`/membership`
+
+This page must be accessible to logged-in users, including expired members.
+
+Make it a dedicated premium payment/membership page.
+
+Do not use a tiny modal for selecting plans.
+
+Use the existing DESCHART color palette and glass design.
+
+## 8.1 Page structure
+
+Recommended sections:
+
+1. Page heading.
+2. Current membership summary.
+3. Four VIP plans.
+4. Voucher entry.
+5. Payment summary.
+6. Membership information and FAQ.
+
+Heading:
+
+**Buka Semua Fitur DESCHART**
+
+Supporting copy:
+
+**Pilih durasi VIP untuk melanjutkan akses ke Screener, Trade Planner, Corporate Actions, Watchlist, dan fitur analisis lainnya.**
+
+Do not claim VIP users receive more sophisticated signals than trial users.
+
+VIP provides access to the same full-feature workspace; the difference is access duration.
+
+## 8.2 Exactly four VIP plans
+
+Create these four duration options:
+
+| Plan | Duration |
+|---|---|
+| VIP 1 Bulan | 1 calendar month |
+| VIP 3 Bulan | 3 calendar months |
+| VIP 6 Bulan | 6 calendar months |
+| VIP 1 Tahun | 12 calendar months |
+
+Use four responsive plan cards.
+
+Desktop: four cards in a row when space permits.
+
+Tablet: two-column layout.
+
+Mobile: vertical layout.
+
+Each card displays:
+
+- Plan name.
+- Duration.
+- Current price from admin configuration.
+- Equivalent monthly price where useful.
+- Savings compared with the current one-month plan, only if actually applicable.
+- Selection button.
+
+Do not invent prices.
+
+Do not hardcode production prices into components.
+
+If pricing has not been configured, show a clearly identified unconfigured state rather than a fake Rp amount.
+
+Do not invent discount percentages or fake "most popular" claims.
+
+A visually emphasized plan is acceptable only as an editorial design choice, not as fabricated proof of popularity.
+
+---
+
+# 9. PRICING ARCHITECTURE
+
+All VIP plan prices must be configurable in Headquarter.
+
+Do not calculate final payable prices from frontend hardcoded constants.
+
+Create a typed pricing contract.
+
+Each plan should support:
+
+- Plan ID.
+- Display name.
+- Duration in calendar months.
+- Price in IDR.
+- Active/inactive status.
+- Current pricing revision.
+- Last updated timestamp.
+
+The billing system must create a server-side price snapshot when a checkout is initiated.
+
+An existing payment order must retain its agreed amount even if an administrator later changes public prices.
+
+Financial values should be represented using integer IDR amounts, not floating-point calculations.
+
+Pricing calculations should occur server-side.
+
+Any frontend calculation is presentation-only.
+
+---
+
+# 10. CHECKOUT PAGE
+
+Create route:
+
+`/membership/checkout`
+
+The user selects a VIP duration and proceeds to checkout.
+
+Recommended layout:
+
+## Left / main section
+
+- Selected plan.
+- Voucher entry.
+- Available payment method area.
+- Payment instructions or payment provider component.
+
+## Right / summary section
+
+- Plan price.
+- Applied discount.
+- Final payable amount.
+- Membership duration.
+- Terms summary.
+
+On mobile, stack vertically.
+
+### Payment states
+
+Prepare UI for:
+
+- Initial checkout.
+- Order created.
+- Awaiting payment.
+- Payment pending verification.
+- Payment successful.
+- Payment failed.
+- Payment expired.
+- Payment cancelled.
+
+When a payment is successful and verified by the backend, update the user entitlement.
+
+**NEVER ACTIVATE VIP JUST BECAUSE THE USER CLICKS "Saya Sudah Bayar".**
+
+VIP access must be granted only after trusted payment confirmation or an authorized admin/voucher action.
+
+### Payment integration
+
+No real payment gateway has been selected for this task.
+
+Do not invent a gateway integration.
+
+Do not create fake successful transactions.
+
+Implement a clear payment-provider adapter boundary.
+
+In demo mode, payment simulation must be explicitly labeled and must not represent actual processed payments.
+
+Real payments will be integrated separately.
+
+Do not store card information or payment credentials in the frontend.
+
+---
+
+# 11. VIP ACTIVATION AND RENEWAL RULES
+
+Membership logic must be deterministic.
+
+For successful paid purchases:
+
+### If VIP is currently inactive
+
+Start the new membership from the trusted activation timestamp.
+
+### If VIP is already active
+
+Add the purchased membership duration to the user's current expiration date rather than discarding remaining paid time.
+
+Use calendar-aware month addition with an explicitly consistent end-of-month convention.
+
+Do not approximate a month as always 30 days.
+
+### If the user is on an active free trial
+
+VIP purchase should activate paid VIP access while preserving the user's remaining eligible trial time in the resulting paid entitlement, rather than silently discarding it.
+
+Use one documented server-side calculation rule so all payment, voucher, and admin-grant paths remain consistent.
+
+Do not activate multiple memberships from repeated callbacks.
+
+Use idempotent transaction processing.
+
+Every paid activation must be linked to a verified payment record.
+
+Every free activation must be linked to a valid voucher redemption or an authorized administrator action.
+
+---
+
+# 12. EXPIRED MEMBERSHIP LOCK SCREEN
+
+When a trial or VIP membership expires, lock protected features.
+
+Do not simply hide the navbar.
+
+Users should still understand what functionality exists and how to regain access.
+
+### Preferred UX
+
+The top navbar remains visible.
+
+Clicking Screener, Corporate Action, Watchlist, or a protected Stock Profile route displays a dedicated access-required state.
+
+Use route-level access enforcement combined with server-side API authorization.
+
+The access-required page should say:
+
+**Akses DESCHART Telah Berakhir**
+
+Supporting text:
+
+**Aktifkan VIP untuk kembali menggunakan Screener, Trade Planner, Corporate Actions, Watchlist, dan fitur analisis lainnya. Data yang kamu simpan tetap tersedia setelah akses diaktifkan kembali.**
+
+Buttons:
+
+- **Lihat Paket VIP**
+- **Masukkan Voucher**
+
+Do not cover sensitive stock research data with a transparent overlay while leaving it available in the DOM or API response.
+
+The lock must be real authorization, not merely visual.
+
+### While trial is active
+
+Optionally display a small, non-intrusive trial reminder in the Account area.
+
+Do not show repeated interrupting purchase popups.
+
+No aggressive FOMO timers.
+
+---
+
+# 13. DEVELOPER HEADQUARTER — OVERVIEW
+
+Create a new protected route:
+
+`/headquarter`
+
+This area is ONLY for verified developer/admin accounts.
+
+It is an internal membership and business administration area.
+
+It is not available to normal VIP users.
+
+The design should remain consistent with DESCHART, but prioritize clarity, control, and safety over decorative effects.
+
+Use a clean admin layout with a compact secondary navigation inside Headquarter.
+
+Do not place Headquarter in the global top navbar.
+
+## Headquarter modules
+
+1. Overview
+2. Users & Memberships
+3. VIP Pricing
+4. Discount Vouchers
+5. Free VIP Vouchers
+6. Payment Records
+7. Audit Log
+
+Do not add unrelated complex CRM, marketing automation, analytics, or financial accounting modules.
+
+---
+
+# 14. HEADQUARTER OVERVIEW
+
+Build a compact admin overview.
+
+Include:
+
+- Total registered users.
+- Active trials.
+- Expired trials.
+- Active VIP members.
+- Expired VIP members.
+- Paid VIP purchases.
+- Active vouchers.
+- Recent membership actions.
+
+If actual backend data is unavailable, show DEMO labels or an integration-unavailable state.
+
+Do not present fabricated business revenue as actual earnings.
+
+Use simple summary cards, readable tables, and clear timestamps.
+
+No unnecessarily complex dashboard visualizations.
+
+---
+
+# 15. USER MANAGEMENT
+
+Create the Users & Memberships page.
+
+Admin must be able to:
+
+- Search users by email.
+- Search by display name.
+- View user account ID.
+- View account creation date.
+- View trial status.
+- View VIP status.
+- View membership expiration.
+- View payment history where available.
+- View membership source.
+- Open user details.
+- Grant VIP.
+- Extend VIP.
+- Revoke VIP with explicit confirmation and reason.
+- Review relevant administrative history.
+
+Provide suitable filters:
+
+- All Users.
+- Trial Active.
+- Trial Expired.
+- VIP Active.
+- VIP Expired.
+- Suspended.
+
+### Grant VIP manually
+
+Provide an admin action:
+
+**Berikan VIP**
+
+The admin selects one of:
+
+- 1 month.
+- 3 months.
+- 6 months.
+- 12 months.
+
+Allow a reason/note.
+
+Display a confirmation dialog with:
+
+- User email.
+- Selected duration.
+- Current expiration.
+- Calculated new expiration.
+- Administrator performing the action.
+
+Require explicit confirmation before saving.
+
+Do not accidentally grant VIP on selection alone.
+
+### Security
+
+Every admin mutation must be:
+
+- Authorized server-side.
+- Validated.
+- Logged.
+- Attributed to an administrator.
+- Timestamped.
+- Resistant to duplicate submissions.
+
+Never allow a normal user to modify their own membership state through the public profile API.
+
+---
+
+# 16. VIP PRICING MANAGEMENT
+
+Create a dedicated admin Pricing page.
+
+Display exactly four plan rows.
+
+Each plan includes:
+
+- Plan name.
+- Duration.
+- Current price.
+- Enabled/disabled status.
+- Last modified date.
+
+Allow editing:
+
+- VIP 1 month price.
+- VIP 3 month price.
+- VIP 6 month price.
+- VIP 12 month price.
+
+Use Indonesian Rupiah formatting.
+
+Input validation:
+
+- No negative prices.
+- No malformed amounts.
+- No non-integer currency values.
+- No empty required fields.
+
+Recommended editing flow:
+
+1. Click Edit.
+2. Change prices.
+3. Preview updated values.
+4. Click Save Changes.
+5. Display confirmation.
+6. Apply changes through the backend.
+7. Refresh membership storefront prices.
+
+Distinguish editing from applying changes.
+
+Do not automatically save every keystroke.
+
+Current paid orders must retain their original validated price snapshot.
+
+Every price modification must appear in the audit log.
+
+---
+
+# 17. DISCOUNT VOUCHERS
+
+Create a complete Discount Voucher management interface.
+
+## 17.1 Voucher fields
+
+Each voucher can include:
+
+- Voucher code.
+- Voucher name/description.
+- Discount type.
+- Discount value.
+- Eligible VIP plans.
+- Start date/time.
+- Expiration date/time.
+- Maximum total redemptions.
+- Maximum per-user redemptions.
+- Active/inactive status.
+
+Support two discount types:
+
+- Fixed amount in IDR.
+- Percentage discount.
+
+Support selecting one, several, or all four VIP plans.
+
+## 17.2 Validation rules
+
+- Discount cannot produce a negative checkout amount.
+- Percentage must be between 0 and 100.
+- Expired vouchers cannot be redeemed.
+- Disabled vouchers cannot be redeemed.
+- Usage limits must be enforced server-side.
+- A voucher must not apply to ineligible plans.
+- Voucher validation must not rely only on frontend state.
+- Redemption and usage updates must be atomic to avoid exceeding limits.
+
+One voucher code per checkout by default.
+
+Do not support voucher stacking unless explicitly approved later.
+
+## 17.3 Admin UX
+
+Admin can:
+
+- Create voucher.
+- Edit allowed fields.
+- Disable voucher.
+- View usage.
+- View redemption history.
+- Copy voucher code.
+- Filter active/expired/disabled vouchers.
+
+Show confirmation before destructive or financially meaningful actions.
+
+Do not silently allow invalid changes to a voucher already used in existing orders.
+
+---
+
+# 18. FREE VIP VOUCHERS
+
+Free VIP vouchers are distinct from discount vouchers.
+
+A free VIP voucher grants membership duration without payment.
+
+This is not a generic 100% checkout discount.
+
+It is a separate entitlement-granting mechanism.
+
+## 18.1 Voucher duration
+
+Allow the developer to issue free VIP vouchers for:
+
+- 1 month.
+- 3 months.
+- 6 months.
+- 12 months.
+
+Do not use arbitrary day-based periods for these four predefined vouchers.
+
+## 18.2 Free voucher fields
+
+- Voucher code.
+- Voucher description.
+- VIP duration.
+- Start date.
+- Expiration date.
+- Maximum total redemptions.
+- Maximum per-user redemptions.
+- Optional eligible-user email restriction.
+- Active/inactive status.
+- Created by.
+- Created timestamp.
+
+## 18.3 Admin actions
+
+- Create free voucher.
+- Generate a code.
+- Copy code.
+- Review recipients/redemptions.
+- Disable a code.
+- Inspect expiration.
+- View total usage.
+
+Code generation should use secure server-side randomness when a real backend exists.
+
+Do not rely on predictable timestamp-based voucher codes.
+
+## 18.4 Redemption
+
+When a valid free VIP voucher is redeemed:
+
+1. Authenticate user.
+2. Verify voucher.
+3. Verify validity period.
+4. Verify redemption limits.
+5. Verify eligible user restriction, if any.
+6. Atomically record redemption.
+7. Extend or activate VIP using the shared membership calculation policy.
+8. Record the entitlement event.
+9. Return updated membership state.
+10. Display confirmation with the new expiration date.
+
+No payment transaction is required.
+
+Do not let users redeem the same limited voucher multiple times.
+
+---
+
+# 19. VOUCHER REDEMPTION FOR USERS
+
+Users should be able to redeem vouchers from two locations:
+
+1. VIP Membership page.
+2. Expired-access screen.
+
+Add a clearly visible but not oversized section:
+
+**Punya Voucher?**
+
+Input:
+
+`Masukkan kode voucher`
+
+Button:
+
+**Gunakan Voucher**
+
+The backend must identify whether the code is:
+
+- A purchase discount voucher.
+- A free VIP voucher.
+
+### Discount voucher
+
+Apply the eligible discount to the selected VIP plan's payment summary.
+
+Show:
+
+- Original price.
+- Discount.
+- Final price.
+
+Do not activate VIP before actual verified payment unless the voucher rules explicitly grant an entitlement.
+
+### Free VIP voucher
+
+Show the eligible membership duration.
+
+Require confirmation before redeeming.
+
+On success, update the verified VIP membership state.
+
+### Error messages
+
+Use understandable Indonesian messages:
+
+- Kode voucher tidak ditemukan.
+- Voucher sudah kedaluwarsa.
+- Voucher tidak berlaku untuk paket ini.
+- Batas penggunaan voucher sudah tercapai.
+- Voucher sudah pernah digunakan.
+- Voucher tidak berlaku untuk akun ini.
+- Voucher sementara tidak dapat diverifikasi.
+
+Do not expose security-sensitive internal logic in error messages.
+
+---
+
+# 20. PAYMENT RECORDS
+
+Headquarter should provide a read-only overview of payment records.
+
+Relevant information:
+
+- Order ID.
+- User.
+- Selected VIP plan.
+- Base price.
+- Applied voucher.
+- Discount.
+- Final amount.
+- Payment status.
+- Provider identifier.
+- Creation date.
+- Verification timestamp.
+- Entitlement activation status.
+
+Support search and filtering.
+
+Do not allow admins to change a payment record to "paid" by merely editing text in the UI.
+
+A manual entitlement grant must use the separate audited admin action.
+
+Payment transaction integrity must be preserved.
+
+---
+
+# 21. AUDIT LOG
+
+Create a lightweight administration audit log.
+
+Track consequential actions including:
+
+- VIP manually granted.
+- VIP extended.
+- VIP revoked.
+- VIP pricing updated.
+- Voucher created.
+- Voucher disabled.
+- Free VIP voucher redeemed.
+- Membership correction.
+- Administrative access changes, if supported.
+
+Each entry should include:
+
+- Action type.
+- Administrator ID.
+- Affected user or object.
+- Timestamp.
+- Before/after metadata where appropriate.
+- Reason if required.
+- Result.
+
+Do not log passwords, payment credentials, or raw secrets.
+
+Audit records should be stored server-side and should not be editable by ordinary admin UI actions.
+
+If only local demo mode exists, show clearly that audit records are simulated and not durable security records.
+
+---
+
+# 22. TRUSTED BACKEND & DATABASE READINESS
+
+The real implementation will require backend persistence.
+
+Design typed API contracts compatible with a later Supabase/PostgreSQL-backed implementation.
+
+Do not automatically provision or modify a real Supabase project unless explicitly authorized.
+
+Suggested logical entities:
+
+### `profiles`
+
+- user_id
+- display_name
+- created_at
+- account_status
+
+### `membership_entitlements`
+
+- user_id
+- trial_start_at
+- trial_expires_at
+- vip_start_at
+- vip_expires_at
+- entitlement_version
+- updated_at
+
+### `vip_plans`
+
+- id
+- name
+- duration_months
+- price_idr
+- active
+- updated_at
+
+### `membership_orders`
+
+- id
+- user_id
+- plan_id
+- price_snapshot_idr
+- discount_snapshot_idr
+- payable_amount_idr
+- status
+- payment_provider
+- provider_reference
+- created_at
+- paid_at
+
+### `vouchers`
+
+- id
+- code_hash_or_secure_lookup
+- voucher_type
+- discount_type
+- discount_value
+- duration_months
+- eligible_plan_ids
+- eligible_user_id
+- starts_at
+- expires_at
+- usage_limit
+- per_user_limit
+- active
+- created_at
+
+### `voucher_redemptions`
+
+- id
+- voucher_id
+- user_id
+- order_id_if_applicable
+- membership_event_id_if_applicable
+- redeemed_at
+
+### `membership_events`
+
+- id
+- user_id
+- event_type
+- source
+- source_reference
+- previous_expiration
+- new_expiration
+- actor_id
+- reason
+- created_at
+
+### `admin_roles`
+
+- user_id
+- role
+- granted_by
+- granted_at
+
+### `admin_audit_logs`
+
+- id
+- admin_user_id
+- action
+- target_type
+- target_id
+- summary_metadata
+- created_at
+
+These are suggested domain models, not permission to execute a database migration.
+
+Adapt the exact schema after inspecting the real backend architecture.
+
+The database must use proper constraints, indexes, and authorization rules.
+
+If using Supabase, apply appropriate Row Level Security policies and trusted server functions for privileged operations.
+
+Public users must not be able to create or modify their own entitlements directly.
+
+Do not expose service-role keys in React.
+
+---
+
+# 23. SERVER-SIDE PAYMENT SAFETY
+
+Before real payment activation, prepare contracts supporting:
+
+- Server-created orders.
+- Server-calculated amount.
+- Provider webhook verification.
+- Provider transaction reconciliation.
+- Idempotent callback processing.
+- Duplicate callback handling.
+- Payment status persistence.
+- Atomic membership activation.
+- Payment and entitlement event linkage.
+- Retry-safe processing.
+- Failure recovery.
+
+Do not grant VIP from frontend success-page query parameters.
+
+Do not trust a client-submitted `paid=true`.
+
+Do not assume a payment redirect equals successful payment.
+
+Treat the payment provider's verified server-side result as the authority.
+
+Where no payment gateway exists, maintain a clearly labeled demonstration checkout mode.
+
+---
+
+# 24. HEADQUARTER ACCESS SECURITY
+
+Headquarter contains financially sensitive administrative actions.
+
+Security rules are mandatory.
+
+Implement the architecture around:
+
+- Verified authentication.
+- Trusted admin roles.
+- Server-side role validation on every privileged request.
+- Least privilege.
+- Protected admin APIs.
+- No direct client writes to privileged tables.
+- Explicit confirmation for high-impact actions.
+- Safe validation.
+- Audit logging.
+- Prevention of duplicate grants/redemptions.
+- Appropriate error responses.
+- No exposure of secret keys.
+- No hardcoded developer credentials.
+
+An admin button being hidden is NOT a security boundary.
+
+An admin route guard in React is NOT sufficient authorization.
+
+Do not use an email entered in the browser as proof of developer status.
+
+If the real backend is not connected, implement a clearly labeled UI demonstration of these permissions and document the missing production enforcement.
+
+---
+
+# 25. VIP FLOW — END-TO-END USER EXPERIENCE
+
+Implement these flows in the frontend.
+
+### Flow A — New registration
+
+Signup → Account created → Trial active → Full DESCHART access → Trial indicator in Profile.
+
+### Flow B — Trial expiry
+
+Trial ends → User remains signed in → Protected functionality locked → VIP Membership page accessible → Choose plan.
+
+### Flow C — Paid VIP
+
+Choose duration → Apply optional discount voucher → Review payment summary → Begin checkout → Await verified payment → VIP active → VIP badge displayed.
+
+In demo mode, clearly label any simulated payment verification.
+
+### Flow D — Free VIP voucher
+
+Open Membership → Enter voucher → Validate → Confirm free membership duration → VIP active → Updated expiration and badge.
+
+In demo mode, clearly label simulated redemption.
+
+### Flow E — Admin grants VIP
+
+Developer opens Headquarter → Search user → Select user → Grant VIP → Choose duration → Confirm → Audit event → User entitlement updated.
+
+### Flow F — VIP renewal
+
+Active VIP user selects another package → Pays → Membership expiration extends appropriately → Previous paid time is retained.
+
+### Flow G — Account dropdown authorization
+
+Regular user → No Headquarter item.
+
+Verified developer → Headquarter item visible.
+
+Normal user navigating directly to `/headquarter` → Access Denied.
+
+A forged frontend role must not grant actual backend access.
+
+---
+
+# 26. UX STATES AND EDGE CASES
+
+Handle:
+
+- Trial currently active.
+- Trial expires during an active session.
+- User signs in after trial expiry.
+- VIP purchase while trial remains active.
+- VIP renewal before expiry.
+- VIP purchase after expiry.
+- Voucher invalid.
+- Voucher expired.
+- Voucher out of uses.
+- Voucher restricted to a different user.
+- Voucher payment discount applied.
+- Voucher redemption in progress.
+- Double-clicking redemption.
+- Payment pending.
+- Payment verification delayed.
+- Payment failed.
+- Admin grant failed.
+- Admin permission denied.
+- Membership backend unavailable.
+- User switching devices.
+- User logging in again.
+- Stale local membership information.
+- Existing watchlists or notes after access expiration.
+
+Use effective server-side entitlement checks once the backend exists.
+
+Avoid relying solely on page refresh to detect membership changes.
+
+---
+
+# 27. VISUAL DESIGN
+
+Preserve the existing DESCHART visual language seen in the current app.
+
+Do not replace the top navbar, layout foundation, typography, and established component style unnecessarily.
+
+This task should extend the design, not initiate another full redesign.
+
+Key visual elements:
+
+### Account dropdown
+
+- Existing placement.
+- Slightly expanded content.
+- Consistent rounded corners.
+- Refined dropdown transitions.
+- Clear section separators.
+
+### VIP plan cards
+
+- Premium glass surfaces.
+- Excellent contrast.
+- One selected state.
+- Elegant cyan border for selected plan.
+- Subtle visual emphasis.
+- Clear pricing.
+
+### VIP badge
+
+- Champagne/gold premium finish.
+- Small crown.
+- Compact.
+
+### Headquarter
+
+- Clean admin interface.
+- Strong information hierarchy.
+- Dense but readable tables.
+- Clear confirmation dialogs.
+- restrained motion.
+- No distracting visual effects.
+- Suitable for financial administration.
+
+### Payment page
+
+- Trustworthy, simple, and calm.
+- Clear totals.
+- Clear voucher application feedback.
+- No hidden fees.
+- No misleading urgency.
+
+Use the existing responsive design conventions.
+
+---
+
+# 28. MOBILE EXPERIENCE
+
+Mobile must be fully supported.
+
+Ensure:
+
+- Account dropdown fits small screens.
+- Headquarter navigation works on mobile.
+- VIP cards stack cleanly.
+- Payment summary is readable.
+- Forms have appropriate input types.
+- Voucher codes can be copied.
+- Membership status remains visible.
+- User admin tables adapt responsively.
+- Confirm dialogs are usable on touch devices.
+- No inaccessible hover-only actions.
+
+Prioritize clarity over decorative animation.
+
+---
+
+# 29. DEMO MODE LIMITATIONS
+
+Because the current DESCHART app is a frontend prototype, some security and payment features cannot become production-ready merely through UI changes.
+
+If no verified backend exists:
+
+Build:
+
+- Complete pages.
+- Component states.
+- Navigation.
+- Form validation.
+- Demo membership data.
+- Demo voucher flows.
+- Demonstration user management.
+- Typed backend service contracts.
+- Integration boundaries.
+
+But do NOT claim:
+
+- Real payment processing.
+- Secure admin authorization.
+- Genuine 72-hour trial enforcement.
+- Production user entitlement protection.
+- Server-backed voucher redemption.
+- Database audit durability.
+- Webhook verification.
+
+All those require trusted backend implementation.
+
+Clearly separate working frontend demonstrations from real backend-connected functionality.
+
+---
+
+# 30. IMPLEMENTATION CHECKPOINTS
+
+Complete in the following order without modifying unrelated DESCHART features.
+
+## CP1 — Inspect & Preserve
+
+Inspect current application structure, routes, styling, user/account components, and authentication implementation.
+
+Preserve existing Home, Screener, Corporate Action, Watchlist, Stock Profile, and associated functionality.
+
+## CP2 — Membership UI & Route Access
+
+Create membership status models, trial indicator, VIP badge, revised Account menu, Profile membership panel, and expiry lock screen.
+
+## CP3 — VIP Plans & Checkout
+
+Build four configurable plan cards, checkout UI, voucher input, and complete payment states.
+
+## CP4 — Headquarter
+
+Build admin Overview, Users, VIP Pricing, Discount Vouchers, Free VIP Vouchers, Payment Records, and Audit Log interfaces.
+
+## CP5 — Service Contracts & State
+
+Create typed frontend adapters and clearly labeled demo implementations for authentication, membership, plans, payments, vouchers, and admin actions.
+
+Prepare for future backend integration.
+
+## CP6 — Verification
+
+Perform focused checks for:
+
+- Existing homepage preservation.
+- Navigation.
+- Membership state transitions.
+- Expired route blocking in demo mode.
+- Admin versus normal user navigation.
+- VIP plan selection.
+- Voucher validation.
+- Demo checkout feedback.
+- Manual VIP grants.
+- Price editing.
+- Mobile responsiveness.
+- TypeScript/build checks where available.
+
+Do not perform hundreds of redundant tests.
+
+Do not claim backend security has been verified when there is no real backend.
+
+---
+
+# 31. FINAL ACCEPTANCE CRITERIA
+
+The task is complete when:
+
+1. Existing DESCHART pages are preserved.
+2. Homepage remains one large central search bar.
+3. Global top navbar remains unchanged.
+4. Account dropdown includes VIP Membership.
+5. Headquarter appears below Settings only for authorized developer accounts.
+6. Profile shows trial/VIP state.
+7. VIP badge displays for active VIP.
+8. Every eligible new user has a modeled 72-hour trial.
+9. Expired members receive the correct lock experience.
+10. VIP Membership offers exactly 1, 3, 6, and 12 months.
+11. VIP prices come from configurable plan data.
+12. Checkout supports voucher application and honest payment states.
+13. Headquarter provides user membership management.
+14. Admin can configure VIP prices.
+15. Admin can create discount vouchers.
+16. Admin can create free VIP duration vouchers.
+17. Admin can grant VIP to a specific user.
+18. Payment and membership records are modeled.
+19. Relevant admin actions have audit-log support.
+20. The UI clearly distinguishes demonstration functionality from real backend integration.
+21. The application remains responsive and accessible.
+22. Existing stock analysis functionality is not broken.
+23. The result remains exportable to GitHub.
+24. Actual completion and limitations are reported factually.
+
+---
+
+# 32. FINAL REPORT
+
+After implementation, provide a concise report covering:
+
+- Files/components changed.
+- New routes.
+- Membership UI implemented.
+- Headquarter features implemented.
+- Demo flows tested.
+- Build result.
+- Existing features preserved.
+- Missing backend integrations.
+- Payment provider integration still needed.
+- Auth and admin security still needed.
+- Database and entitlement enforcement still needed.
+- Any unresolved blockers.
+
+Do not claim real payment functionality or production security without verification.
+
+## FINAL INSTRUCTION
+
+**UPDATE THE EXISTING DESCHART APPLICATION NOW.**
+
+Preserve all existing stock research features and navigation.
+
+Implement the membership, payment, voucher, and developer Headquarter frontend according to this specification.
+
+The final result should be a coherent premium DESCHART application prepared for controlled backend implementation after export to GitHub.

@@ -1,0 +1,6 @@
+{
+  "name": "DESCHART",
+  "description": "Platform riset dan analisis saham BEI dengan antarmuka Arctic Blue Glass — screener, chart interaktif, trade planner, dan corporate action.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
