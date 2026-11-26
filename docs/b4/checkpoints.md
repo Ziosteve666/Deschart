@@ -41,3 +41,7 @@
 - Pencarian Home dan tambah cepat Watchlist mengikuti daftar kode penyedia B3 di mode B4. Profil dan Screener menampilkan data dari API analisis. Watchlist menautkan ke profil untuk harga terkini dari penyedia.
 - Corporate Actions resmi menunggu feed yang sesuai. Mode B4 menampilkan status belum tersedia. Tampilan demo B3 tetap tersedia di jalurnya.
 - Pengujian API mengonfirmasi hasil pencarian fixture, filter kode, dan penolakan tanpa entitlement. TypeScript dan build B4 berhasil.
+
+## CP6 · Konfigurasi RSI
+- Headquarter B4 menyediakan perubahan periode RSI Wilder, 2–256, dengan izin admin aktif, nomor revisi dan riwayat waktu/pelaku. Nilai awal tetap 10. Job dan arsip merekam revisi yang digunakan.
+- Migrasi \`20261126230514\` diterapkan. PostgreSQL lokal menguji admin/non-admin, akun ditangguhkan, batas periode, penolakan revisi basi dan akses baca terbatas bagi role analisis. Pemeriksaan hosted mengonfirmasi default 10, RLS dan hak akses. Tes API membuktikan profil baru memakai RSI14 setelah perubahan contoh, sementara arsip sebelumnya tetap RSI10.

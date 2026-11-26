@@ -29,6 +29,8 @@ def artifact_id(scope: str, view: dict, reference) -> str:
              for key, contract in contracts.items()}
     identity = [scope, view["version"], provenance, rules, view["rsi_period"],
                 reference.model_dump(mode="json") if reference else None]
+    if (revision := view["settings"].get("rsi_owner_revision")) is not None:
+        identity.append(revision)
     return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
 
@@ -140,6 +142,12 @@ class PostgresStore:
                    where job_id=%s order by ticker""", (row["id"],),
             ).fetchall()
         return {**row, "outcomes": outcomes}
+
+    def current_rsi_settings(self):
+        with self.connection() as conn:
+            return conn.execute(
+                "select version, period from deschart_accounts.rsi_versions order by version desc limit 1"
+            ).fetchone()
 
     def active_account_scope(self):
         with self.connection() as conn:

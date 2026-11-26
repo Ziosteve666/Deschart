@@ -71,6 +71,8 @@ export interface Job {
   status: 'queued' | 'running' | 'complete' | 'partial' | 'failed' | 'incomplete';
   label: string;
   attempt: number;
+  rsi_period?: number | null;
+  rsi_owner_revision?: number | null;
   limit: number;
   universe_count: number;
   universe_revision: string;

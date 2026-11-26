@@ -29,13 +29,17 @@ class Analysis:
             raw = os.getenv("DESCHART_RSI_CONFIG")
             period = rsi.OwnerConfig.model_validate_json(raw).period if raw is not None else 10
             settings = {"rsi": {"period": period}, "stochastic": {}, "planner": {}}
+        self.rsi_owner_revision = settings.get("rsi_owner_revision")
         self.rsi = rsi.Settings.model_validate(settings["rsi"])
         self.stochastic = stochastic.Settings.model_validate(settings["stochastic"])
         self.planner = trade_planner.Settings.model_validate(settings["planner"])
 
     @property
     def config(self) -> dict:
-        return {key: getattr(self, key).model_dump(mode="json") for key in ("rsi", "stochastic", "planner")}
+        result = {key: getattr(self, key).model_dump(mode="json") for key in ("rsi", "stochastic", "planner")}
+        if self.rsi_owner_revision is not None:
+            result["rsi_owner_revision"] = self.rsi_owner_revision
+        return result
 
     def run(self, data: MarketData, at: datetime) -> dict:
         snapshot = data.snapshot

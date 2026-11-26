@@ -164,6 +164,7 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
           <GlassPanel className="space-y-3 p-4">
             {results?.job?.published_at && <p className="text-sm text-[#355674]">
               {results.current ? 'Hasil pemindaian' : 'Hasil sesi sebelumnya'} · {formatSession(results.job.session)} · Diperbarui {formatWib(results.job.published_at)}
+              {results.job.rsi_period && ` · RSI ${results.job.rsi_period}`}
               {results.mode === 'fixture' && market?.mode !== 'fixture' && ' · Data uji sintetis'}
             </p>}
             <div className="flex flex-wrap gap-2">

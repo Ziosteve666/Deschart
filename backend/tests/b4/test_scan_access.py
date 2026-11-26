@@ -42,7 +42,10 @@ def test_research_and_scan_history_check_entitlement_and_owner(monkeypatch):
     app = FastAPI()
     accounts = Accounts(httpx.MockTransport(supabase))
     app.include_router(accounts.router())
-    app.include_router(create_router(provider, PostgresStore(dsn), limit=5, accounts=accounts))
+    store = PostgresStore(dsn)
+    settings = {"period": 10, "version": 1}
+    monkeypatch.setattr(store, "current_rsi_settings", lambda: settings.copy(), raising=False)
+    app.include_router(create_router(provider, store, limit=5, accounts=accounts))
     with TestClient(app) as client:
         for path in ("/status", "/tickers?query=UAT", "/stocks/UATA", "/scans/latest", "/screener", "/eod"):
             assert client.get(f"/api/b3{path}").status_code == 401
@@ -64,5 +67,12 @@ def test_research_and_scan_history_check_entitlement_and_owner(monkeypatch):
         assert owned["job"]["id"] == job_id
         assert client.get("/api/b3/screener", headers=headers("second")).json()["job"] is None
         saved = next(row["analysis_id"] for row in owned["rows"] if row["ticker"] == "UATA")
-        assert client.get(f"/api/b3/stocks/UATA?analysis_id={saved}", headers=headers("first")).status_code == 200
+        settings.update(period=14, version=2)
+        live_profile = client.get("/api/b3/stocks/UATA", headers=headers("first")).json()
+        assert live_profile["rsi_period"] == 14
+        assert live_profile["settings"]["rsi_owner_revision"] == 2
+        archive_response = client.get(f"/api/b3/stocks/UATA?analysis_id={saved}", headers=headers("first"))
+        assert archive_response.status_code == 200
+        assert archive_response.json()["rsi_period"] == 10
+        assert archive_response.json()["settings"]["rsi_owner_revision"] == 1
         assert client.get(f"/api/b3/stocks/UATA?analysis_id={saved}", headers=headers("second")).status_code == 404

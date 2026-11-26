@@ -41,7 +41,10 @@ def job_view(job: dict, outcomes: tuple | list[dict] = ()) -> dict:
     if job["status"] in ("queued", "running"):
         visible = [row for row in outcomes if row["status"] in ("success", "skipped")
                    or row["attempt"] == job["attempt"]]
+    settings = job.get("settings", {})
+    rsi = settings.get("rsi", {})
     return {
+        "rsi_period": rsi.get("period"), "rsi_owner_revision": settings.get("rsi_owner_revision"),
         "id": job["id"], "kind": job["kind"], "session": job["session"], "status": job["status"],
         "label": JOB_LABELS[job["status"]], "attempt": job["attempt"], "limit": len(job["symbols"]),
         "universe_count": len(job["universe"]["symbols"]) + len(job["universe"]["unavailable"]),
@@ -54,11 +57,12 @@ def job_view(job: dict, outcomes: tuple | list[dict] = ()) -> dict:
 
 
 class Coordinator:
-    def __init__(self, provider: Provider, store: PostgresStore, limit: int, *, eod_enabled=False):
+    def __init__(self, provider: Provider, store: PostgresStore, limit: int, *, eod_enabled=False, owner_settings=False):
         self.provider = provider
         self.store = store
         self.limit = limit
         self.eod_enabled = eod_enabled
+        self.owner_settings = owner_settings
 
     def now(self):
         return self.provider.clock if isinstance(self.provider, FixtureProvider) else datetime.now(timezone.utc)
@@ -68,11 +72,21 @@ class Coordinator:
         universe = self.provider.universe
         return f"{universe.mode}:{universe.source}"
 
+    def analysis(self):
+        if not self.owner_settings:
+            return Analysis()
+        current = self.store.current_rsi_settings()
+        if current is None:
+            raise RuntimeError("Initial RSI revision is required")
+        return Analysis({"rsi": {"period": current["period"]}, "stochastic": {}, "planner": {},
+                         "rsi_owner_revision": current["version"]})
+
     def enqueue(self, kind: str, session: date, retry=None, *, scope=None):
         universe = self.provider.universe
         return self.store.enqueue(scope or self.scope, kind, session, universe,
                                   (*universe.symbols, *universe.unavailable)[:self.limit],
-                                  Analysis().config, RULES, retry=retry, eod_enabled=self.eod_enabled)
+                                  None if retry else self.analysis().config, RULES,
+                                  retry=retry, eod_enabled=self.eod_enabled)
 
     def work(self, scope: str, *, startup=False):
         try:

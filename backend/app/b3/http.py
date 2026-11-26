@@ -58,7 +58,7 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
     if test_fixture_eod and (uat or not isinstance(provider, FixtureProvider)):
         raise ValueError("Fixture Auto EOD override is for isolated fixture tests")
     eod_enabled = eod_enabled or test_fixture_eod
-    coordinator = Coordinator(provider, store, limit, eod_enabled=eod_enabled) if provider and store else None
+    coordinator = Coordinator(provider, store, limit, eod_enabled=eod_enabled, owner_settings=accounts is not None) if provider and store else None
     profile_slots = BoundedSemaphore(2)
 
     def resume_on_startup():
@@ -156,15 +156,20 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
         if not profile_slots.acquire(blocking=False):
             raise HTTPException(429, "Permintaan profil sedang penuh. Coba lagi sebentar.")
         try:
+            if accounts and not coordinator:
+                raise HTTPException(503, "Konfigurasi RSI belum tersambung.")
+            analysis = coordinator.analysis() if coordinator else Analysis()
             data = provider.history(symbol)
             at = provider.clock if isinstance(provider, FixtureProvider) else datetime.now(timezone.utc)
-            return {**Analysis().run(data, at), "mode": universe.mode, "archived": False}
+            return {**analysis.run(data, at), "mode": universe.mode, "archived": False}
         except ProviderFailure as exc:
             code = str(exc)
             http = 404 if code == "unsupported" else 429 if code == "provider_rate_limited" else 503
             raise HTTPException(http, reason_text(code)) from None
         except ValidationError:
             raise HTTPException(503, reason_text("invalid_rsi_config")) from None
+        except (psycopg.Error, RuntimeError):
+            raise HTTPException(503, "Konfigurasi RSI belum dapat dibaca.") from None
         finally:
             profile_slots.release()
 
@@ -193,7 +198,7 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
             raise HTTPException(409, CONFLICTS[str(exc)]) from None
         except ValidationError:
             raise HTTPException(503, reason_text("invalid_rsi_config")) from None
-        except psycopg.Error:
+        except (psycopg.Error, RuntimeError):
             raise HTTPException(503, "Penyimpanan pemindaian belum dapat dihubungi.") from None
 
     @router.post("/scans", status_code=202)
