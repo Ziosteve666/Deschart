@@ -1,13 +1,16 @@
 """Coordinate a small batch on one web worker, with durable recovery."""
 import logging
 from collections import Counter
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from threading import Lock
+from time import monotonic
 from zoneinfo import ZoneInfo
 
-from app.engines.calendar import calendar_is_covered, expected_last_candle_date, previous_trading_day
+from app.b5.feed import FeedCalendar
+from app.engines.b2.common import SessionContext
 from .analysis import Analysis, reason_text
-from .market import FixtureProvider, Provider, ProviderFailure
-from .store import PostgresStore
+from .market import FixtureProvider, Provider, ProviderFailure, Universe
+from .store import JobConflict, PostgresStore, retry_delay
 
 JAKARTA = ZoneInfo("Asia/Jakarta")
 RULES = "b3.1"
@@ -22,17 +25,18 @@ OUTCOME_LABELS = {
 }
 
 
-def recent_sessions(at: datetime, count: int = 3) -> list[date]:
+def recent_sessions(at: datetime, count: int = 3, *, calendar: FeedCalendar | None = None) -> list[date]:
     local = at.astimezone(JAKARTA)
-    if not calendar_is_covered(local.date()):
+    sessions = SessionContext(calendar)
+    if not sessions.covers(local.date()):
         return []
-    session = expected_last_candle_date(local)
+    session = sessions.expected(local)
     days = []
     for _ in range(count):
-        if not calendar_is_covered(session):
+        if session is None or not sessions.covers(session):
             break
         days.append(session)
-        session = previous_trading_day(session)
+        session = sessions.previous(session)
     return days
 
 
@@ -43,7 +47,11 @@ def job_view(job: dict, outcomes: tuple | list[dict] = ()) -> dict:
                    or row["attempt"] == job["attempt"]]
     settings = job.get("settings", {})
     rsi = settings.get("rsi", {})
+    retry_at = (job["finished_at"] + timedelta(seconds=retry_delay(job))
+                if job.get("finished_at") and job["attempt"] < 3 and job["status"] in ("partial", "incomplete", "failed")
+                else None)
     return {
+        "processed": len(visible), "retry_at": retry_at,
         "rsi_period": rsi.get("period"), "rsi_owner_revision": settings.get("rsi_owner_revision"),
         "id": job["id"], "kind": job["kind"], "session": job["session"], "status": job["status"],
         "label": JOB_LABELS[job["status"]], "attempt": job["attempt"], "limit": len(job["symbols"]),
@@ -57,12 +65,16 @@ def job_view(job: dict, outcomes: tuple | list[dict] = ()) -> dict:
 
 
 class Coordinator:
-    def __init__(self, provider: Provider, store: PostgresStore, limit: int, *, eod_enabled=False, owner_settings=False):
+    def __init__(self, provider: Provider, store: PostgresStore, limit: int, *, eod_enabled=False, owner_settings=False,
+                 full_universe=False):
         self.provider = provider
         self.store = store
         self.limit = limit
         self.eod_enabled = eod_enabled
         self.owner_settings = owner_settings
+        self.full_universe = full_universe
+        self._work_guard = Lock()
+        self._last_recovery = float("-inf")
 
     def now(self):
         return self.provider.clock if isinstance(self.provider, FixtureProvider) else datetime.now(timezone.utc)
@@ -81,15 +93,25 @@ class Coordinator:
         return Analysis({"rsi": {"period": current["period"]}, "stochastic": {}, "planner": {},
                          "rsi_owner_revision": current["version"]})
 
-    def enqueue(self, kind: str, session: date, retry=None, *, scope=None):
-        universe = self.provider.universe
-        return self.store.enqueue(scope or self.scope, kind, session, universe,
-                                  (*universe.symbols, *universe.unavailable)[:self.limit],
-                                  None if retry else self.analysis().config, RULES,
-                                  retry=retry, eod_enabled=self.eod_enabled)
+    def enqueue(self, kind: str, session: date, retry=None, *, scope=None, universe: Universe | None = None):
+        universe = self.provider.universe if universe is None else universe
+        symbols = (*universe.symbols, *universe.unavailable)
+        if (self.full_universe or universe.feed) and len(symbols) > self.limit:
+            raise JobConflict("scan_capacity")
+        return self.store.enqueue(scope or f"{universe.mode}:{universe.source}", kind, session, universe,
+                                  symbols[:self.limit], None if retry else self.analysis().config, RULES,
+                                  retry=retry, eod_enabled=self.eod_enabled,
+                                  account_job=self.owner_settings and kind == "manual")
 
-    def work(self, scope: str, *, startup=False):
+    def work(self, scope: str, *, startup=False, recovery=False):
+        if not self._work_guard.acquire(blocking=False):
+            return
         try:
+            if recovery:
+                now = monotonic()
+                if now - self._last_recovery < 15:
+                    return
+                self._last_recovery = now
             with self.store.worker() as worker:
                 if worker is not None:
                     if startup:
@@ -99,13 +121,20 @@ class Coordinator:
             # Job rows and completed outcomes survive. A future trigger can resume.
             # Avoid logging exception arguments from connection strings.
             LOG.error("DESCHART scan interrupted; durable progress retained (%s)", type(exc).__name__)
+        finally:
+            self._work_guard.release()
 
     def _run(self, worker, scope):
         job = self.store.pending(worker, scope, eod_enabled=self.eod_enabled)
         if not job:
             return
-        if (job["rules"] != RULES or job["universe"]["revision"] != self.provider.universe.revision
-                or job["session"] not in recent_sessions(self.now())):
+        universe = self.provider.universe
+        original = Universe.model_validate(job["universe"])
+        calendar = universe.feed.calendar if universe.feed else None
+        days = recent_sessions(self.now(), calendar=calendar)
+        if (job["rules"] != RULES or original.revision != universe.revision or original.source != universe.source
+                or original.feed != universe.feed or original.symbols != universe.symbols
+                or original.unavailable != universe.unavailable or job["session"] not in days):
             self.store.finish(worker, job["id"], "failed", False)
             return
         analysis = Analysis(job["settings"])
@@ -118,9 +147,17 @@ class Coordinator:
             reason = None
             at = self.now()
             try:
-                data = self.provider.history(ticker)
+                target = job["session"]
+                if calendar and target != days[0]:
+                    data = self.provider.history(ticker, session=target)
+                else:
+                    data = self.provider.history(ticker)
                 at = self.now()
                 if data.snapshot.ticker != ticker or data.snapshot.source != job["universe"]["source"]:
+                    raise ProviderFailure("invalid_snapshot")
+                if universe.feed and (not data.audit or data.audit.dataset != universe.feed.dataset
+                                      or data.audit.universe_revision != universe.revision
+                                      or data.audit.calendar_revision != calendar.revision):
                     raise ProviderFailure("invalid_snapshot")
                 bars = data.snapshot.candles
                 tail = bars[-1]
@@ -132,7 +169,9 @@ class Coordinator:
                     finalized = None
                 if finalized != job["session"]:
                     raise ProviderFailure("session_incomplete")
-                view = analysis.run(data, at)
+                # A final, session-addressed catch-up keeps actual clocks and excludes later bars.
+                archive_session = target if calendar and target != days[0] else None
+                view = analysis.run(data, at, calendar=calendar, target_session=archive_session)
                 status = view["status"]
                 for contract in (view["contracts"]["stochastic"], view["contracts"]["rsi"]):
                     if contract["reasons"]:
@@ -140,7 +179,10 @@ class Coordinator:
                         break
             except ProviderFailure as exc:
                 reason = str(exc)
-                status = "failed" if reason == "invalid_snapshot" else "unavailable"
+                if reason == "suspended" and universe.feed:
+                    status = "skipped"
+                else:
+                    status = "failed" if reason == "invalid_snapshot" else "unavailable"
             except ValueError:
                 status, reason = "failed", "invalid_snapshot"
             self.store.save(worker, job, ticker, status, reason, view, data)
@@ -153,7 +195,8 @@ class Coordinator:
                 status = "failed" if counts["failed"] else "incomplete"
         else:
             status = "complete"
-        self.store.finish(worker, job["id"], status, status in ("complete", "partial"))
+        publish = status == "complete" or (status == "partial" and (job["kind"] != "eod" or not universe.feed))
+        self.store.finish(worker, job["id"], status, publish)
         LOG.info("DESCHART scan %s session=%s status=%s success=%d failed=%d skipped=%d unavailable=%d",
                  job["kind"], job["session"], status, counts["success"], counts["failed"],
                  counts["skipped"], counts["unavailable"])

@@ -6,7 +6,7 @@ from typing import Annotated, Literal, Self
 from pydantic import Field, ValidationError, model_validator
 
 from app.market_data.models import Record, Snapshot
-from .common import Gate, Policy, Raw, Result, Trend, evaluate, turnover
+from .common import SessionContext, Gate, Policy, Raw, Result, Trend, evaluate, turnover
 from .indicators import adx, pivot, smooth, trend, wilder_rsi
 
 VERSION = "rsi-divergence.b2.2"
@@ -152,7 +152,8 @@ def _signals(snapshot: Snapshot, cfg: Settings) -> list[Signal]:
     return sorted(events, key=lambda event: (event.second_pivot, event.kind))
 
 
-def analyze(snapshot: Raw, now: datetime, config: Settings | None = None) -> Result[Signal]:
+def analyze(snapshot: Raw, now: datetime, config: Settings | None = None, *,
+            sessions: SessionContext = SessionContext()) -> Result[Signal]:
     if config is None:
         raw = os.getenv("DESCHART_RSI_CONFIG")
         try:
@@ -160,4 +161,4 @@ def analyze(snapshot: Raw, now: datetime, config: Settings | None = None) -> Res
         except ValidationError:
             return Result[Signal](engine_version=VERSION, config_id=None, status="INVALID_INPUT",
                                   reasons=("invalid_rsi_config",))
-    return evaluate(snapshot, now, config, VERSION, Signal, lambda s: _signals(s, config))
+    return evaluate(snapshot, now, config, VERSION, Signal, lambda s: _signals(s, config), sessions=sessions)

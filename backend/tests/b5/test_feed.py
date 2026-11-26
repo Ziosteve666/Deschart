@@ -122,3 +122,48 @@ def test_upstream_daily_quota_and_circuit_share_request_budget(feed, monkeypatch
     with pytest.raises(ProviderFailure, match="provider_rate_limited"):
         provider.history("TEST")
     assert len(seen) == 2
+
+
+def test_licensed_catch_up_persists_only_final_and_resumes(tmp_path, feed, monkeypatch):
+    import json
+    import os
+    from uuid import uuid4
+
+    from app.b3.jobs import Coordinator
+    from app.b3.store import PostgresStore
+
+    dsn = os.getenv("DESCHART_B3_TEST_DSN")
+    if not dsn:
+        pytest.skip("A disposable migrated PostgreSQL with verified TLS is required")
+
+    _, snapshot, universe = feed
+    source = "Synthetic B5 catch-up " + uuid4().hex
+    universe["source"] = snapshot["snapshot"]["source"] = source
+    (tmp_path / "universe.json").write_text(json.dumps(universe))
+    provider = configured_provider()
+    now = datetime(2026, 11, 30, 17, tzinfo=JAKARTA)
+    monkeypatch.setattr(Coordinator, "now", lambda _: now)
+    store = PostgresStore(dsn)
+    coordinator = Coordinator(provider, store, 1, eod_enabled=True)
+    target = date(2026, 11, 26)
+    first = coordinator.enqueue("eod", target)
+    coordinator.work(coordinator.scope)
+    failed = store.job(coordinator.scope, first["id"])
+    assert failed["status"] == "incomplete"
+    assert store.published(coordinator.scope) == (None, [])
+    assert coordinator.enqueue("eod", target)["attempt"] == 1
+    archive = tmp_path / "sessions" / target.isoformat()
+    archive.mkdir(parents=True)
+    (archive / "TEST.json").write_text(json.dumps(snapshot))
+    with store.connection() as conn:
+        conn.execute("update deschart_market.b3_job set finished_at=now()-interval '90 seconds' where id=%s",
+                     (first["id"],))
+    retry = coordinator.enqueue("eod", target)
+    assert retry["id"] == first["id"] and retry["attempt"] == 2
+    coordinator.work(coordinator.scope)
+    job, results = store.published(coordinator.scope)
+    assert job["status"] == "complete"
+    archive = store.profile(coordinator.scope, "TEST", results[0]["analysis_id"])
+    assert archive["provenance"]["evaluation_session"] == str(target)
+    assert archive["provenance"]["evaluated_at"] == now.isoformat()
+    assert coordinator.enqueue("eod", target)["attempt"] == 2

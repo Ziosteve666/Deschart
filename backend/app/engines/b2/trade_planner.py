@@ -1,5 +1,5 @@
 """Conditional long BOW/BOB scenarios for one regular-market session."""
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 from math import isfinite
 from statistics import median
@@ -7,9 +7,8 @@ from typing import Literal, Self
 
 from pydantic import AwareDatetime, Field, ValidationError, field_validator, model_validator
 
-from app.engines.calendar import calendar_is_covered, is_trading_day
 from app.market_data.models import Candle, JAKARTA, Record, Snapshot, normalize
-from .common import Gate, Policy, Raw, Result, evaluate
+from .common import SessionContext, Gate, Policy, Raw, Result, evaluate
 from .indicators import adx, atr, pivot, trend
 
 VERSION = "trade-planner.b2.2"
@@ -166,14 +165,13 @@ def _scenario(kind: Kind, bars, supports, resistances, volatility, session, tick
     return scenario_type(**meta, status="SETUP_VALID", reasons=("conditional_entry",))
 
 
-def _scenarios(snapshot: Snapshot, now: datetime, cfg: Settings, reference: SessionReference | dict | None, b3=False) -> list[Scenario]:
+def _scenarios(snapshot: Snapshot, now: datetime, cfg: Settings, reference: SessionReference | dict | None,
+               b3: bool, sessions: SessionContext) -> list[Scenario]:
     if snapshot.adjustment != "raw":
         raise Gate("DATA_UNAVAILABLE", "raw_execution_prices_required")
     bars = snapshot.candles if snapshot.candles[-1].finality == "final" else snapshot.candles[:-1]
-    session = bars[-1].date + timedelta(days=1)
-    while calendar_is_covered(session) and not is_trading_day(session):
-        session += timedelta(days=1)
-    if not calendar_is_covered(session):
+    session = sessions.next(bars[-1].date)
+    if session is None:
         raise Gate("DATA_UNAVAILABLE", "session_rule_coverage")
     if reference is not None:
         try:
@@ -183,7 +181,8 @@ def _scenarios(snapshot: Snapshot, now: datetime, cfg: Settings, reference: Sess
             raise Gate("INVALID_INPUT", "invalid_session_reference") from exc
         if reference.ticker != snapshot.ticker or reference.session != session:
             raise Gate("INVALID_INPUT", "session_reference_mismatch")
-        if reference.as_of > now or reference.as_of.astimezone(JAKARTA).date() < bars[-1].date:
+        reference_day = reference.as_of.astimezone(JAKARTA).date()
+        if reference.as_of > now or reference_day < bars[-1].date or (sessions.target and reference_day > session):
             raise Gate("INVALID_INPUT", "reference_time_mismatch")
         if reference.previous_price != bars[-1].close:
             raise Gate("DATA_UNAVAILABLE", "reference_price_requires_reconciliation")
@@ -216,9 +215,10 @@ def _scenarios(snapshot: Snapshot, now: datetime, cfg: Settings, reference: Sess
 
 
 def analyze(snapshot: Raw, now: datetime, reference: SessionReference | dict | None = None,
-            config: Settings = Settings(), *, b3=False) -> Result[Scenario]:
+            config: Settings = Settings(), *, b3=False, sessions: SessionContext = SessionContext()) -> Result[Scenario]:
     version, scenario_type = ("trade-planner.b3.1", RefinedScenario) if b3 else (VERSION, Scenario)
-    result = evaluate(snapshot, now, config, version, scenario_type, lambda s: _scenarios(s, now, config, reference, b3))
+    result = evaluate(snapshot, now, config, version, scenario_type,
+                      lambda s: _scenarios(s, now, config, reference, b3, sessions), sessions=sessions)
     if result.items:
         return result
     status = "BLOCKED" if result.status == "BLOCKED" else "DATA_UNAVAILABLE"

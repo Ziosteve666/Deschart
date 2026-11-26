@@ -11,7 +11,7 @@ from uuid import UUID
 import psycopg
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
 from pydantic import ValidationError
-from anyio import create_task_group, sleep, to_thread
+from anyio import create_task_group, to_thread
 
 from app.market_data.models import normalize
 from .access import enabled
@@ -27,7 +27,8 @@ CONFLICTS = {
     "scan_cooldown": "Tunggu sekitar satu menit sebelum memulai pemindaian berikutnya.",
     "retry_unavailable": "Pemindaian ini tidak dapat diulang untuk sesi sekarang.",
     "paused_eod": "Auto EOD sedang nonaktif dan masih memiliki pekerjaan tertunda.",
-    "active_other_source": "Pemindaian dari sumber sebelumnya masih berjalan.",
+    "active_other_source": "Pemindaian lain masih berjalan. Coba lagi setelah selesai.",
+    "scan_capacity": "Daftar saham melebihi kapasitas pemindaian yang disetujui.",
 }
 
 
@@ -54,6 +55,10 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
     eod_enabled = enabled("DESCHART_B3_EOD_ENABLED")
     if eod_enabled and (provider is None or isinstance(provider, FixtureProvider)):
         raise ValueError("Auto EOD requires a licensed provider")
+    if provider is not None and getattr(provider, "approval", None) and not accounts:
+        raise ValueError("Licensed B5 data requires B4 account entitlement")
+    if eod_enabled and getattr(provider, "approval", None) and not enabled("DESCHART_B5_EOD_READY"):
+        raise ValueError("B5 Auto EOD requires explicit readiness approval")
     if eod_enabled:
         eod_token = os.getenv("DESCHART_B3_EOD_TOKEN", "")
         if not dsn or len(eod_token) < 24 or eod_token == os.getenv("DESCHART_B3_SCAN_TOKEN"):
@@ -61,7 +66,8 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
     if test_fixture_eod and (uat or not isinstance(provider, FixtureProvider)):
         raise ValueError("Fixture Auto EOD override is for isolated fixture tests")
     eod_enabled = eod_enabled or test_fixture_eod
-    coordinator = Coordinator(provider, store, limit, eod_enabled=eod_enabled, owner_settings=accounts is not None) if provider and store else None
+    coordinator = Coordinator(provider, store, limit, eod_enabled=eod_enabled,
+                              owner_settings=accounts is not None, full_universe=accounts is not None) if provider and store else None
     profile_slots = BoundedSemaphore(2)
 
     def resume_on_startup():
@@ -80,11 +86,6 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
         except (ProviderFailure, psycopg.Error) as exc:
             LOG.warning("DESCHART scan recovery deferred (%s)", type(exc).__name__)
 
-    async def recover_account_jobs():
-        while True:
-            await to_thread.run_sync(resume_on_startup)
-            await sleep(30)
-
     @asynccontextmanager
     async def lifespan(_app):
         if uat:
@@ -93,20 +94,16 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
                 raise RuntimeError("B4 requires an initial RSI revision")
         async with create_task_group() as group:
             if coordinator:
-                if accounts:
-                    group.start_soon(recover_account_jobs)
-                else:
-                    group.start_soon(to_thread.run_sync, resume_on_startup)
-            try:
-                yield
-            finally:
-                if accounts:
-                    group.cancel_scope.cancel()
+                group.start_soon(to_thread.run_sync, resume_on_startup)
+            yield
 
     router = APIRouter(prefix="/api/b3", lifespan=lifespan)
 
     def research_user(authorization: str | None = Header(default=None)) -> UUID | None:
         return accounts.research(authorization) if accounts else None
+
+    def scope_of(universe):
+        return f"{universe.mode}:{universe.source}"
 
     def account_scope(base, user_id):
         return f"b4-account:{user_id}:{base}" if user_id else base
@@ -123,6 +120,14 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
             raise HTTPException(503, "Waktu pembaruan daftar saham belum dapat diverifikasi.")
         return universe, now
 
+    def eligible_sessions(universe, now):
+        return recent_sessions(now, calendar=universe.feed.calendar if universe.feed else None)
+
+    def capacity_notice(universe):
+        if (accounts or universe.feed) and len(universe.symbols) + len(universe.unavailable) > limit:
+            return CONFLICTS["scan_capacity"]
+        return None
+
     def scans():
         universe, now = data_source()
         if coordinator is None:
@@ -132,12 +137,17 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
     @router.get("/status")
     def status(_user: UUID | None = Depends(research_user)):
         universe, now = data_source()
-        sessions = recent_sessions(now)
+        sessions = eligible_sessions(universe, now)
         return {
             "mode": universe.mode, "source": universe.source, "revision": universe.revision,
             "updated_at": universe.updated_at, "permission": universe.permission,
             "supported_count": len(universe.symbols), "unavailable": universe.unavailable,
-            "gaps": universe.gaps, "scan_limit": limit, "scan_available": coordinator is not None,
+            "gaps": universe.gaps, "scan_limit": limit,
+            "scan_available": coordinator is not None and not capacity_notice(universe) and bool(sessions),
+            "scan_notice": capacity_notice(universe) or (
+                None if sessions else "Kalender sesi BEI belum dapat dikonfirmasi."
+            ),
+            "calendar_revision": universe.feed.calendar.revision if universe.feed else None,
             "expected_session": sessions[0] if sessions else None,
             "fixture_tickers": universe.symbols if universe.mode == "fixture" else (),
         }
@@ -163,9 +173,9 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
             if not coordinator:
                 raise HTTPException(503, "Riwayat analisis belum tersambung.")
             try:
-                saved = store.profile(account_scope(coordinator.scope, user_id), symbol, analysis_id)
+                saved = store.profile(account_scope(scope_of(universe), user_id), symbol, analysis_id)
                 if saved is None and user_id:
-                    saved = store.profile(coordinator.scope, symbol, analysis_id)
+                    saved = store.profile(scope_of(universe), symbol, analysis_id)
             except psycopg.Error:
                 raise HTTPException(503, "Riwayat analisis belum dapat dibuka.") from None
             if saved is None:
@@ -179,7 +189,12 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
             analysis = coordinator.analysis() if coordinator else Analysis()
             data = provider.history(symbol)
             at = provider.clock if isinstance(provider, FixtureProvider) else datetime.now(timezone.utc)
-            return {**analysis.run(data, at), "mode": universe.mode, "archived": False}
+            if universe.feed and (data.audit is None or data.audit.universe_revision != universe.revision
+                                  or data.audit.dataset != universe.feed.dataset
+                                  or data.audit.calendar_revision != universe.feed.calendar.revision):
+                raise ProviderFailure("invalid_snapshot")
+            return {**analysis.run(data, at, calendar=universe.feed.calendar if universe.feed else None),
+                    "mode": universe.mode, "archived": False}
         except ProviderFailure as exc:
             code = str(exc)
             if code == "provider_rate_limited":
@@ -202,20 +217,27 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
             if manual_token and eod_token and secrets.compare_digest(manual_token.encode(), eod_token.encode()):
                 raise HTTPException(503, "Akses Manual Scan dan Auto EOD belum disiapkan terpisah.")
             authorized(authorization, manual_token if kind == "manual" else eod_token)
-        service, _, now = scans()
-        days = recent_sessions(now)
+        service, universe, now = scans()
+        days = eligible_sessions(universe, now)
         if not days or (session is not None and session not in days):
             raise HTTPException(409, "Sesi belum siap atau di luar riwayat pemindaian otomatis.")
         try:
-            scope = account_scope(service.scope, user_id)
-            if retry and user_id and not store.job(scope, retry):
-                raise HTTPException(404, "Pemindaian ini tidak ditemukan.")
-            job = service.enqueue(kind, session or days[0], retry=retry, scope=scope)
+            scope = account_scope(scope_of(universe), user_id)
+            if retry:
+                original = store.job(scope, retry)
+                if original is None:
+                    raise HTTPException(404, "Pemindaian ini tidak ditemukan.")
+                session = original["session"]
+                if session not in days:
+                    raise JobConflict("retry_unavailable")
+            job = service.enqueue(kind, session or days[0], retry=retry, scope=scope, universe=universe)
             if job["status"] in ("queued", "running"):
                 background.add_task(service.work, job["scope"])
             return job_view(job)
         except JobConflict as exc:
             raise HTTPException(409, CONFLICTS[str(exc)]) from None
+        except ProviderFailure as exc:
+            raise HTTPException(503, reason_text(str(exc))) from None
         except ValidationError:
             raise HTTPException(503, reason_text("invalid_rsi_config")) from None
         except (psycopg.Error, RuntimeError):
@@ -242,14 +264,17 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
 
     @router.get("/scans/{job_id}")
     @router.get("/scans/latest")
-    def scan_status(job_id: UUID | None = None, user_id: UUID | None = Depends(research_user)):
-        service, _, _ = scans()
+    def scan_status(background: BackgroundTasks, job_id: UUID | None = None,
+                    user_id: UUID | None = Depends(research_user)):
+        service, universe, _ = scans()
         try:
-            job = store.job(account_scope(service.scope, user_id), job_id)
+            job = store.job(account_scope(scope_of(universe), user_id), job_id)
         except psycopg.Error:
             raise HTTPException(503, "Status pemindaian belum dapat dibaca.") from None
         if job is None and job_id:
             raise HTTPException(404, "Pemindaian ini tidak ditemukan.")
+        if job and user_id and job["status"] in ("queued", "running"):
+            background.add_task(service.work, job["scope"], recovery=True)
         return job_view(job, job["outcomes"]) if job else None
 
     @router.get("/screener")
@@ -266,7 +291,7 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
             reason = row.pop("reason")
             row["notice"] = reason_text(reason) if reason else None
             row["label"] = OUTCOME_LABELS[row["status"]]
-        days = recent_sessions(now)
+        days = eligible_sessions(universe, now)
         return {
             "mode": universe.mode, "source": universe.source,
             "current": bool(job and days and job["session"] == days[0]
@@ -275,23 +300,45 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
         }
 
     @router.get("/eod/jobs/{job_id}")
-    def eod_job(job_id: UUID, authorization: str | None = Header(default=None)):
+    def eod_job(job_id: UUID, background: BackgroundTasks, authorization: str | None = Header(default=None)):
         if not eod_enabled:
             raise HTTPException(404, "Auto EOD belum diaktifkan.")
         authorized(authorization, os.getenv("DESCHART_B3_EOD_TOKEN"))
-        service, _, _ = scans()
+        service, universe, _ = scans()
         try:
-            job = store.job(service.scope, job_id)
+            job = store.job(scope_of(universe), job_id)
         except psycopg.Error:
             raise HTTPException(503, "Status Auto EOD belum dapat dibaca.") from None
         if not job or job["kind"] != "eod":
             raise HTTPException(404, "Pemindaian Auto EOD ini tidak ditemukan.")
+        if job["status"] in ("queued", "running"):
+            background.add_task(service.work, job["scope"], recovery=True)
         return job_view(job, job["outcomes"])
+
+    @router.get("/eod/plan")
+    def eod_plan(authorization: str | None = Header(default=None)):
+        if not eod_enabled:
+            raise HTTPException(404, "Auto EOD belum diaktifkan.")
+        authorized(authorization, os.getenv("DESCHART_B3_EOD_TOKEN"))
+        _, universe, now = scans()
+        days = eligible_sessions(universe, now)
+        if not days:
+            return {"current": None, "catch_up": None}
+        try:
+            history, _ = store.eod_status(scope_of(universe))
+        except psycopg.Error:
+            raise HTTPException(503, "Riwayat Auto EOD belum dapat dibaca.") from None
+        runs = {job["session"]: job for job in history}
+        catch_up = next((day for day in days[1:] if day not in runs or (
+            runs[day]["status"] != "complete" and runs[day]["attempt"] < 3
+            and runs[day]["universe_revision"] == universe.revision
+        )), None)
+        return {"current": days[0], "catch_up": catch_up if universe.feed else None}
 
     @router.get("/eod")
     def eod_status(_user: UUID | None = Depends(research_user)):
         service, universe, now = scans()
-        days = recent_sessions(now)
+        days = eligible_sessions(universe, now)
         try:
             history, completed = store.eod_status(service.scope)
         except psycopg.Error:
@@ -300,6 +347,8 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
         return {
             "mode": universe.mode, "enabled": eod_enabled, "expected_session": days[0] if days else None,
             "missed_sessions": [day for day in days if day not in attempted] if eod_enabled else [],
+            "incomplete_sessions": [job["session"] for job in history
+                                    if job["session"] in days and job["status"] in ("partial", "incomplete", "failed")],
             "last_completed_session": completed["session"] if completed else None,
             "last_successful_update": completed["published_at"] if completed else None,
             "history": [{**job, "label": JOB_LABELS[job["status"]]} for job in history],

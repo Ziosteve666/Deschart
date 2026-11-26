@@ -5,7 +5,7 @@ from typing import Literal, Self
 from pydantic import Field, model_validator
 
 from app.market_data.models import Record, Snapshot
-from .common import Gate, Policy, Raw, Result, Trend, evaluate, turnover
+from .common import SessionContext, Gate, Policy, Raw, Result, Trend, evaluate, turnover
 from .indicators import adx, sma, trend
 
 VERSION = "stochastic.b2.2"
@@ -111,8 +111,9 @@ def _signals(snapshot: Snapshot, cfg: Settings, early_watch: bool = False) -> li
     return signals
 
 
-def analyze(snapshot: Raw, now: datetime, config: Settings = Settings(), *, early_watch: bool = False):
+def analyze(snapshot: Raw, now: datetime, config: Settings = Settings(), *, early_watch: bool = False,
+            sessions: SessionContext = SessionContext()):
     if early_watch:
         return evaluate(snapshot, now, config, "stochastic.b3.1", Signal | EarlyWatch,
-                        lambda s: _signals(s, config, True))
-    return evaluate(snapshot, now, config, VERSION, Signal, lambda s: _signals(s, config))
+                        lambda s: _signals(s, config, True), sessions=sessions)
+    return evaluate(snapshot, now, config, VERSION, Signal, lambda s: _signals(s, config), sessions=sessions)

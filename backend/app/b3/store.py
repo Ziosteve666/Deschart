@@ -19,6 +19,10 @@ class JobConflict(Exception):
     pass
 
 
+def retry_delay(job: dict) -> int:
+    return 60 * (2 ** (job["attempt"] - 1)) if job["kind"] == "eod" else 60
+
+
 def artifact_id(scope: str, view: dict, reference) -> str:
     provenance = view["provenance"].copy()
     # Exact evaluation time is retained in the immutable first result. Between
@@ -66,7 +70,7 @@ class PostgresStore:
             yield conn if row["locked"] else None
 
     def enqueue(self, scope: str, kind: str, session: date, universe: Universe, symbols: tuple[str, ...],
-                settings: dict, rules: str, retry: UUID | None = None, *, eod_enabled=False):
+                settings: dict, rules: str, retry: UUID | None = None, *, eod_enabled=False, account_job=False):
         if kind == "eod" and not eod_enabled:
             raise JobConflict("paused_eod")
         with self.connection() as conn:
@@ -74,10 +78,18 @@ class PostgresStore:
             active = conn.execute(
                 """select * from deschart_market.b3_job where status in ('queued','running')"""
             ).fetchone()
-            if active:
-                if active["kind"] == "eod" and not eod_enabled:
+            if active and active["kind"] == "eod" and not eod_enabled:
+                if not account_job or not conn.execute(
+                    "select pg_try_advisory_xact_lock(%s) as acquired", (WORK_LOCK,)
+                ).fetchone()["acquired"]:
                     raise JobConflict("paused_eod")
-                if active["scope"] != scope:
+                conn.execute(
+                    "update deschart_market.b3_job set status='incomplete', finished_at=now() where id=%s",
+                    (active["id"],),
+                )
+                active = None
+            if active:
+                if active["scope"] != scope or (universe.feed and active["kind"] != kind):
                     raise JobConflict("active_other_source")
                 return active
             previous = None
@@ -102,15 +114,22 @@ class PostgresStore:
                     updated = conn.execute(
                         """update deschart_market.b3_job
                            set status='queued', attempt=attempt+1, finished_at=null
-                           where id=%s and finished_at <= now() - interval '60 seconds' returning *""",
-                        (previous["id"],),
+                           where id=%s and finished_at <= now() - make_interval(secs => %s) returning *""",
+                        (previous["id"], retry_delay(previous)),
                     ).fetchone()
                     if updated:
                         return updated
                     if retry:
                         raise JobConflict("scan_cooldown")
                 return previous
-            if kind == "manual":
+            if kind == "manual" and universe.feed:
+                recent = conn.execute(
+                    """select id from deschart_market.b3_job where kind='manual'
+                       and created_at > now() - interval '60 seconds' limit 1"""
+                ).fetchone()
+                if recent:
+                    raise JobConflict("scan_cooldown")
+            elif kind == "manual":
                 recent = conn.execute(
                     """select id from deschart_market.b3_job where scope=%s and kind='manual'
                        and created_at > now() - interval '60 seconds' limit 1""", (scope,),
@@ -261,7 +280,7 @@ class PostgresStore:
     def eod_status(self, scope: str):
         with self.connection() as conn:
             latest = conn.execute(
-                """select id,session,status,attempt,finished_at from deschart_market.b3_job
+                """select id,session,status,attempt,finished_at,universe->>'revision' as universe_revision from deschart_market.b3_job
                    where scope=%s and kind='eod' order by session desc limit 8""", (scope,),
             ).fetchall()
             completed = conn.execute(

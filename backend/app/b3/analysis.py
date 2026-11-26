@@ -1,9 +1,10 @@
 """Build a reproducible stock view from a single provider envelope."""
 import os
-from datetime import datetime
+from datetime import date, datetime
 
-
+from app.b5.feed import FeedCalendar
 from app.engines.b2 import presentation, rsi, stochastic, trade_planner
+from app.engines.b2.common import SessionContext
 from app.engines.b2.indicators import adx, sma, trend, wilder_rsi
 from .market import MarketData
 
@@ -16,6 +17,8 @@ MISSING_MESSAGES = {
     "provider_unavailable": "Penyedia data belum dapat dihubungi.",
     "provider_rate_limited": "Penyedia sedang membatasi permintaan. Coba lagi nanti.",
     "universe_unavailable": "Daftar saham dari penyedia belum tersedia.",
+    "session_mismatch": "Data memuat sesi setelah sesi yang dipilih.",
+    "corporate_actions_unavailable": "Agenda resmi emiten belum tersedia pada sumber data ini.",
     "session_incomplete": "Penyedia belum mengonfirmasi penutupan sesi ini.",
 }
 
@@ -42,11 +45,13 @@ class Analysis:
             result["rsi_owner_revision"] = self.rsi_owner_revision
         return result
 
-    def run(self, data: MarketData, at: datetime) -> dict:
+    def run(self, data: MarketData, at: datetime, *, calendar: FeedCalendar | None = None,
+            target_session: date | None = None) -> dict:
         snapshot = data.snapshot
-        stoch = stochastic.analyze(snapshot, at, self.stochastic, early_watch=True)
-        divergence = rsi.analyze(snapshot, at, self.rsi)
-        plan = trade_planner.analyze(snapshot, at, data.reference, self.planner, b3=True)
+        sessions = SessionContext(calendar, target_session)
+        stoch = stochastic.analyze(snapshot, at, self.stochastic, early_watch=True, sessions=sessions)
+        divergence = rsi.analyze(snapshot, at, self.rsi, sessions=sessions)
+        plan = trade_planner.analyze(snapshot, at, data.reference, self.planner, b3=True, sessions=sessions)
         results = {"stochastic": stoch, "rsi": divergence, "planner": plan}
         contracts = {key: value.model_dump(mode="json") for key, value in results.items()}
         finalized = snapshot.candles if snapshot.candles[-1].finality == "final" else snapshot.candles[:-1]
@@ -66,7 +71,7 @@ class Analysis:
         prices_usable = not any(
             reason in {"acquired_after_evaluation", "invalid_snapshot", "non_session_bar", "premature_finality",
                        "unverified_finality", "stale", "stale_provisional", "calendar_unavailable",
-                       "unknown_adjustment", "session_gap", "inconsistent_traded_value"}
+                       "unknown_adjustment", "session_gap", "inconsistent_traded_value", "session_mismatch", "session_incomplete"}
             for result in (stoch, divergence) for reason in result.reasons
         )
         series = []
@@ -89,11 +94,16 @@ class Analysis:
             "date": event.detected_at.isoformat(),
             "label": presentation.divergence_title(event),
         } for event in divergence.items if event.detected_at is not None)
+        provenance = {"snapshot_id": data.snapshot_id, "source": snapshot.source, "revision": data.revision,
+                      "published_at": data.published_at.isoformat(), "acquired_at": snapshot.as_of.isoformat(),
+                      "session": snapshot.candles[-1].date.isoformat(), "finality": snapshot.candles[-1].finality,
+                      "adjustment": snapshot.adjustment, "evaluated_at": at.isoformat()}
+        if data.audit:
+            provenance["audit"] = data.audit.model_dump(mode="json")
+        if target_session:
+            provenance["evaluation_session"] = target_session.isoformat()
         return {
             "version": VERSION, "ticker": snapshot.ticker, "status": status, "rsi_period": self.rsi.period,
-            "provenance": {"snapshot_id": data.snapshot_id, "source": snapshot.source, "revision": data.revision,
-                           "published_at": data.published_at.isoformat(), "acquired_at": snapshot.as_of.isoformat(),
-                           "session": snapshot.candles[-1].date.isoformat(), "finality": snapshot.candles[-1].finality,
-                           "adjustment": snapshot.adjustment, "evaluated_at": at.isoformat()},
+            "provenance": provenance,
             "settings": self.config, "contracts": contracts, "views": views, "series": series, "markers": markers,
         }
