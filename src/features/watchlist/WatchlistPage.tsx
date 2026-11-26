@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowUpRight, Plus, Search, Trash2 } from 'lucide-react';
 import {
@@ -6,6 +6,8 @@ import {
   GlassPanel,
   RiskDisclaimerBox,
 } from '../../components/glass/GlassPrimitives';
+import { b3, type DataMode } from '../../services/b3';
+import { b4Enabled } from '../../services/b4/client';
 import { useScan } from '../../context/ScanContext';
 import { useWatchlist } from '../../context/WatchlistContext';
 import {
@@ -24,7 +26,7 @@ type SortOption = 'ADDED_DESC' | 'TICKER' | 'CHANGE_DESC' | 'PRICE_DESC';
 
 export function WatchlistPage() {
   const navigate = useNavigate();
-  const { entries, storageError, addTicker, removeTicker } = useWatchlist();
+  const { entries, storageError, storageLoading, addTicker, removeTicker, refreshFromStorage } = useWatchlist();
   const { stochasticResults, rsiResults } = useScan();
 
   const [filterQuery, setFilterQuery] = useState('');
@@ -32,9 +34,38 @@ export function WatchlistPage() {
   const [quickAddQuery, setQuickAddQuery] = useState('');
   const [quickAddOpen, setQuickAddOpen] = useState(false);
 
+  const [feedSymbols, setFeedSymbols] = useState<{ mode: DataMode; symbols: string[] } | null>(null);
+  const [lookupStatus, setLookupStatus] = useState('');
+
+  useEffect(() => {
+    if (!b4Enabled || !quickAddOpen) return;
+    const controller = new AbortController();
+    setFeedSymbols(null);
+    setLookupStatus('Memuat daftar saham...');
+    const timer = window.setTimeout(async () => {
+      try {
+        const lookup = await b3.tickers(quickAddQuery, controller.signal);
+        if (!controller.signal.aborted) {
+          setFeedSymbols(lookup);
+          setLookupStatus('');
+        }
+      } catch {
+        if (!controller.signal.aborted) setLookupStatus('Daftar saham dari penyedia belum dapat dimuat.');
+      }
+    }, 180);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [quickAddOpen, quickAddQuery]);
+
   const quickAddCandidates = useMemo(() => {
     const q = quickAddQuery.trim().toLowerCase();
     const existing = new Set(entries.map((e) => e.ticker));
+    if (b4Enabled) {
+      return (feedSymbols?.symbols ?? []).filter((ticker) => !existing.has(ticker)).slice(0, 6)
+        .map((ticker) => ({ ticker, companyName: '' }));
+    }
     return DEMO_STOCKS.filter(
       (s) =>
         !existing.has(s.ticker) &&
@@ -42,14 +73,14 @@ export function WatchlistPage() {
           s.ticker.toLowerCase().includes(q) ||
           s.companyName.toLowerCase().includes(q))
     ).slice(0, 6);
-  }, [entries, quickAddQuery]);
+  }, [entries, quickAddQuery, feedSymbols]);
 
   const enrichedItems = useMemo(() => {
     const q = filterQuery.trim().toLowerCase();
 
     const rows = entries
       .map((entry) => {
-        const stock = DEMO_STOCK_MAP[entry.ticker] ?? null;
+        const stock = b4Enabled ? null : DEMO_STOCK_MAP[entry.ticker] ?? null;
         const stoch = stochasticResults.find((m) => m.ticker === entry.ticker);
         const rsi = rsiResults.find((m) => m.ticker === entry.ticker);
         const corpEvent = DEMO_CORPORATE_EVENTS.find(
@@ -89,10 +120,12 @@ export function WatchlistPage() {
             <h1 className="text-2xl font-bold tracking-tight text-[#223042]">
               Watchlist
             </h1>
-            <DemoBadge label="DATA DEMO · LOKAL" />
+            {!b4Enabled && <DemoBadge label="DATA DEMO · LOKAL" />}
+            {feedSymbols?.mode === 'fixture' && <DemoBadge label="DATA UJI SINTETIS" />}
           </div>
           <p className="mt-1 text-sm text-[#617287]">
-            Daftar pantauan saham tersimpan di browser ini beserta ringkasan sinyal teknikal dan agenda corporate action.
+            {b4Enabled ? 'Daftar pantauan saham tersimpan di akun. Buka profil untuk melihat harga dan analisis.'
+              : 'Daftar pantauan saham tersimpan di browser ini beserta ringkasan sinyal teknikal dan agenda corporate action.'}
           </p>
         </div>
 
@@ -119,7 +152,7 @@ export function WatchlistPage() {
             <div className="absolute right-0 left-0 z-30 mt-1.5 rounded-2xl glass-popover p-1.5 max-h-60 overflow-y-auto">
               {quickAddCandidates.length === 0 ? (
                 <div className="px-3 py-2.5 text-xs text-[#617287]">
-                  Tidak ada emiten lain yang cocok.
+                  {lookupStatus || 'Tidak ada emiten lain yang cocok.'}
                 </div>
               ) : (
                 quickAddCandidates.map((s) => (
@@ -135,7 +168,7 @@ export function WatchlistPage() {
                     className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs hover:bg-[#DCE9F5]/80"
                   >
                     <span className="truncate font-semibold text-[#223042]">
-                      <span className="font-mono">{s.ticker}</span> · {s.companyName}
+                      <span className="font-mono">{s.ticker}</span>{s.companyName && ` · ${s.companyName}`}
                     </span>
                     <span className="font-mono text-[#4A7296] shrink-0">
                       + Tambah
@@ -149,8 +182,8 @@ export function WatchlistPage() {
       </div>
 
       {storageError && (
-        <RiskDisclaimerBox title="Gangguan Penyimpanan Lokal" variant="warning">
-          {storageError}
+        <RiskDisclaimerBox title={b4Enabled ? "Gangguan Penyimpanan Akun" : "Gangguan Penyimpanan Lokal"} variant="warning">
+          {storageError} {b4Enabled && <button type="button" className="underline" onClick={refreshFromStorage}>Muat ulang</button>}
         </RiskDisclaimerBox>
       )}
 
@@ -183,14 +216,16 @@ export function WatchlistPage() {
             >
               <option value="ADDED_DESC">Terbaru Ditambahkan</option>
               <option value="TICKER">Kode Ticker (A–Z)</option>
-              <option value="CHANGE_DESC">Perubahan Harian (%)</option>
-              <option value="PRICE_DESC">Harga Tertinggi</option>
+              {!b4Enabled && <option value="CHANGE_DESC">Perubahan Harian (%)</option>}
+              {!b4Enabled && <option value="PRICE_DESC">Harga Tertinggi</option>}
             </select>
           </div>
         </GlassPanel>
       )}
 
-      {entries.length === 0 ? (
+      {storageLoading && entries.length === 0 ? (
+        <p role="status" className="text-sm text-[#617287]">Memuat Watchlist...</p>
+      ) : entries.length === 0 ? (
         <GlassPanel strong className="p-8 text-center">
           <h2 className="text-lg font-bold text-[#223042]">
             Watchlist kamu masih kosong
@@ -224,12 +259,15 @@ export function WatchlistPage() {
               return (
                 <GlassPanel key={entry.ticker} crisp className="p-4 flex items-center justify-between">
                   <div>
+                    {b4Enabled ? <Link to={`/stocks/${entry.ticker}`} className="font-mono text-base font-bold text-[#223042] underline">
+                      {entry.ticker}
+                    </Link> : <>
                     <p className="font-mono text-base font-bold text-[#223042]">
                       {entry.ticker}
                     </p>
                     <p className="text-xs text-[#C85D68]">
                       Data saham tidak tersedia pada katalog demo saat ini.
-                    </p>
+                    </p></>}
                   </div>
                   <button
                     type="button"

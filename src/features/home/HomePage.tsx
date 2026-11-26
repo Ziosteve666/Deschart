@@ -4,15 +4,20 @@ import { Bookmark, Search, X } from 'lucide-react';
 import { DemoBadge } from '../../components/glass/GlassPrimitives';
 import { useWatchlist } from '../../context/WatchlistContext';
 import { cn, formatIdr, formatPctSigned } from '../../lib/formatters';
+import { b3, type DataMode } from '../../services/b3';
+import { b4Enabled } from '../../services/b4/client';
 import { services } from '../../services';
 import type { TickerStock } from '../../types/domain';
 
+type SearchResult = Pick<TickerStock, 'ticker'> & Partial<Pick<TickerStock, 'companyName' | 'sector' | 'dailyChangePct' | 'latestPrice'>>;
+
 export function HomePage() {
   const navigate = useNavigate();
-  const { isInWatchlist, toggleTicker } = useWatchlist();
+  const { isInWatchlist, toggleTicker, storageError } = useWatchlist();
 
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<TickerStock[]>([]);
+  const [results, setResults] = useState<SearchResult[]>([]);
+  const [mode, setMode] = useState<DataMode | null>(null);
   const [loading, setLoading] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [isOpen, setIsOpen] = useState(false);
@@ -23,28 +28,31 @@ export function HomePage() {
   const listboxId = useId();
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     const runSearch = async () => {
       setLoading(true);
       setLookupError(null);
       try {
-        const items = await services.tickerUniverse.searchTickers(query);
-        if (!cancelled) {
+        const lookup = b4Enabled ? await b3.tickers(query, controller.signal) : null;
+        const items = lookup ? lookup.symbols.map((ticker) => ({ ticker })) : await services.tickerUniverse.searchTickers(query);
+        if (!controller.signal.aborted) {
+          setMode(lookup?.mode ?? null);
           setResults(items);
           setActiveIndex(items.length > 0 ? 0 : -1);
         }
       } catch {
-        if (!cancelled) {
-          setLookupError('Gagal memuat daftar saham demo.');
+        if (!controller.signal.aborted) {
+          setLookupError(b4Enabled ? 'Daftar saham dari penyedia belum dapat dimuat.' : 'Gagal memuat daftar saham demo.');
           setResults([]);
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
-    void runSearch();
+    const timer = window.setTimeout(() => void runSearch(), b4Enabled ? 180 : 0);
     return () => {
-      cancelled = true;
+      controller.abort();
+      window.clearTimeout(timer);
     };
   }, [query]);
 
@@ -175,7 +183,8 @@ export function HomePage() {
                     Emiten tidak ditemukan
                   </p>
                   <p className="mt-1 text-xs text-[#617287]">
-                    Tidak ada kode atau nama perusahaan yang cocok dengan "{query}" dalam katalog demo saat ini.
+                    {b4Enabled ? `Tidak ada kode yang cocok dengan “${query}” pada daftar penyedia.`
+                      : `Tidak ada kode atau nama perusahaan yang cocok dengan “${query}” dalam katalog demo saat ini.`}
                   </p>
                 </div>
               )}
@@ -185,7 +194,7 @@ export function HomePage() {
                   {results.map((stock, idx) => {
                     const isSelected = idx === activeIndex;
                     const saved = isInWatchlist(stock.ticker);
-                    const isPositive = stock.dailyChangePct >= 0;
+                    const change = stock.dailyChangePct;
 
                     return (
                       <li
@@ -217,19 +226,19 @@ export function HomePage() {
                         </div>
 
                         <div className="flex items-center gap-3 shrink-0">
-                          <div className="text-right tabular-nums">
+                          {stock.latestPrice !== undefined && change !== undefined && <div className="text-right tabular-nums">
                             <p className="font-mono text-sm font-semibold text-[#223042]">
                               {formatIdr(stock.latestPrice)}
                             </p>
                             <p
                               className={cn(
                                 'font-mono text-xs font-medium',
-                                isPositive ? 'text-[#13856E]' : 'text-[#C85D68]'
+                                change >= 0 ? 'text-[#13856E]' : 'text-[#C85D68]'
                               )}
                             >
-                              {formatPctSigned(stock.dailyChangePct)}
+                              {formatPctSigned(change)}
                             </p>
-                          </div>
+                          </div>}
 
                           <button
                             type="button"
@@ -269,11 +278,13 @@ export function HomePage() {
         </p>
       </div>
 
-      {/* Discreet demo status indicator outside main search composition */}
-      <div className="mt-10 flex items-center gap-2 text-xs text-[#617287]">
-        <DemoBadge label="DATA DEMO" />
-        <span>Harga dan sinyal menggunakan fixture simulasi lokal.</span>
-      </div>
+      {storageError && <p role="alert" className="mt-4 text-sm text-[#9B3B45]">{storageError}</p>}
+      {(!b4Enabled || mode === 'fixture') && (
+        <div className="mt-10 flex items-center gap-2 text-xs text-[#617287]">
+          <DemoBadge label={b4Enabled ? 'DATA UJI SINTETIS' : 'DATA DEMO'} />
+          <span>{b4Enabled ? 'Kode uji menggunakan emiten rekaan.' : 'Harga dan sinyal menggunakan fixture simulasi lokal.'}</span>
+        </div>
+      )}
     </div>
   );
 }

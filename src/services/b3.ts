@@ -167,6 +167,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const b3 = {
+  tickers: (query: string, signal: AbortSignal) => request<{ mode: DataMode; symbols: string[] }>(
+    `/tickers?query=${encodeURIComponent(query.trim().slice(0, 12))}`, { signal },
+  ),
   status: (signal: AbortSignal) => request<MarketStatus>('/status', { signal }),
   screener: (signal: AbortSignal) => request<ScreenerResult>('/screener', { signal }),
   latest: (signal: AbortSignal) => request<Job | null>('/scans/latest', { signal }),

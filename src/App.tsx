@@ -5,6 +5,7 @@
 
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { GlassPanel } from './components/glass/GlassPrimitives';
 import { AdminRoute } from './components/layout/AdminRoute';
 import { AppShell } from './components/layout/AppShell';
 import { MemberAccessRoute } from './components/layout/MemberAccessRoute';
@@ -98,7 +99,12 @@ export default function App() {
                     path="/corporate-actions"
                     element={
                       <ProtectedMemberResearch>
-                        <CorporateActionsPage />
+                        {b4Enabled ? (
+                          <GlassPanel className="space-y-2 p-6">
+                            <h1 className="text-2xl font-bold text-[#223042]">Corporate Actions</h1>
+                            <p className="text-sm text-[#617287]">Agenda resmi emiten belum tersedia pada sumber data ini.</p>
+                          </GlassPanel>
+                        ) : <CorporateActionsPage />}
                       </ProtectedMemberResearch>
                     }
                   />

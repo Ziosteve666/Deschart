@@ -1,5 +1,6 @@
 """Same-origin B3 API. Read access is limited to an explicitly enabled dataset."""
 import os
+import re
 import secrets
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
@@ -122,6 +123,15 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
             "expected_session": sessions[0] if sessions else None,
             "fixture_tickers": universe.symbols if universe.mode == "fixture" else (),
         }
+
+    @router.get("/tickers")
+    def tickers(query: str = Query(default="", max_length=12), _user: UUID | None = Depends(research_user)):
+        universe, _ = data_source()
+        prefix = query.strip().upper().removesuffix(".JK")
+        if not re.fullmatch(r"[A-Z0-9]{0,6}", prefix):
+            return {"mode": universe.mode, "symbols": []}
+        return {"mode": universe.mode, "symbols": [symbol for symbol in universe.symbols
+                                                   if symbol.startswith(prefix)][:12]}
 
     @router.get("/stocks/{ticker}")
     def stock(ticker: str, analysis_id: str | None = Query(default=None, pattern=r"^[0-9a-f]{64}$"),

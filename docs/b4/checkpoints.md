@@ -36,3 +36,8 @@
 - B4 memeriksa token Supabase dan entitlement pada rute B3 yang menyajikan riset, riwayat dan Manual Scan. Pemindaian baru memakai scope pemilik akun. Riwayat lama B3 tetap dapat dibaca sebagai data bersama oleh peserta dengan akses riset.
 - Jalur B3 fixture tetap memakai cakupan publik baca dan token Manual Scan ketika mode B4 mati. Otorisasi mesin Auto EOD terpisah.
 - Tes API dengan PostgreSQL ber-TLS menguji penolakan anonim/Free, isolasi hasil pemindaian dan arsip lintas akun, serta regresi jalur B3. Penyedia identitas dalam tes tersebut menggunakan respons terkontrol.
+
+## CP5 · Integrasi produk
+- Pencarian Home dan tambah cepat Watchlist mengikuti daftar kode penyedia B3 di mode B4. Profil dan Screener menampilkan data dari API analisis. Watchlist menautkan ke profil untuk harga terkini dari penyedia.
+- Corporate Actions resmi menunggu feed yang sesuai. Mode B4 menampilkan status belum tersedia. Tampilan demo B3 tetap tersedia di jalurnya.
+- Pengujian API mengonfirmasi hasil pencarian fixture, filter kode, dan penolakan tanpa entitlement. TypeScript dan build B4 berhasil.

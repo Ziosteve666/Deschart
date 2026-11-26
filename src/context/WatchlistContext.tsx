@@ -8,6 +8,7 @@ import { useAuth } from './AuthContext';
 interface WatchlistContextValue {
   entries: WatchlistEntry[];
   storageError: string | null;
+  storageLoading: boolean;
   isInWatchlist: (ticker: string) => boolean;
   addTicker: (ticker: string) => void;
   removeTicker: (ticker: string) => void;
@@ -23,6 +24,7 @@ export function WatchlistProvider({ children }: { children: React.ReactNode }) {
   const [result, setResult] = useState(() => b4Enabled
     ? { entries: [] as WatchlistEntry[], storageError: null as string | null }
     : services.watchlist.list());
+  const [storageLoading, setStorageLoading] = useState(Boolean(b4Enabled && userId));
   const queue = useRef(Promise.resolve());
   const pending = useRef(new Set<string>());
 
@@ -38,7 +40,14 @@ export function WatchlistProvider({ children }: { children: React.ReactNode }) {
     if (!b4Enabled) {
       setResult(services.watchlist.list());
     } else if (userId) {
-      enqueue(async () => setResult({ entries: await getWatchlist(userId), storageError: null }));
+      setStorageLoading(true);
+      enqueue(async () => {
+        try {
+          setResult({ entries: await getWatchlist(userId), storageError: null });
+        } finally {
+          setStorageLoading(false);
+        }
+      });
     }
   }, [userId, enqueue]);
 
@@ -68,6 +77,7 @@ export function WatchlistProvider({ children }: { children: React.ReactNode }) {
   return (
     <WatchlistContext.Provider value={{
       ...result,
+      storageLoading,
       isInWatchlist,
       addTicker: (ticker) => changeTicker(ticker, true),
       removeTicker: (ticker) => changeTicker(ticker, false),

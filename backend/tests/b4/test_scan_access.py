@@ -44,9 +44,11 @@ def test_research_and_scan_history_check_entitlement_and_owner(monkeypatch):
     app.include_router(accounts.router())
     app.include_router(create_router(provider, PostgresStore(dsn), limit=5, accounts=accounts))
     with TestClient(app) as client:
-        for path in ("/status", "/stocks/UATA", "/scans/latest", "/screener", "/eod"):
+        for path in ("/status", "/tickers?query=UAT", "/stocks/UATA", "/scans/latest", "/screener", "/eod"):
             assert client.get(f"/api/b3{path}").status_code == 401
             assert client.get(f"/api/b3{path}", headers=headers("free")).status_code == 403
+        lookup = client.get("/api/b3/tickers?query=uata.jk", headers=headers("first"))
+        assert lookup.json() == {"mode": "fixture", "symbols": ["UATA"]}
         assert client.post("/api/b3/scans", headers=headers("free")).status_code == 403
         assert client.post("/api/b3/scans", headers={"X-Deschart-Scan-Token": "first"}).status_code == 401
         assert client.post("/api/b3/eod/trigger", headers=headers("first")).status_code == 404

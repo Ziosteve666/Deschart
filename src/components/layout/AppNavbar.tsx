@@ -67,11 +67,17 @@ export function AppNavbar() {
     };
   }, []);
 
+  const [logoutError, setLogoutError] = useState('');
   const handleLogout = async () => {
     setAccountOpen(false);
     setMobileOpen(false);
-    await logout();
-    navigate('/', { replace: true });
+    setLogoutError('');
+    try {
+      await logout();
+      navigate('/', { replace: true });
+    } catch (err) {
+      setLogoutError(err instanceof Error ? err.message : 'Belum berhasil keluar.');
+    }
   };
 
   const isAccountActive =
@@ -90,6 +96,8 @@ export function AppNavbar() {
         return `VIP aktif · Berakhir ${formatDateTimeWib(entitlement?.vipExpiresAt ?? '')}`;
       case 'TRIAL_ACTIVE':
         return `Free Trial · ${formatRemainingDurationId(entitlement?.trialExpiresAt ?? null)}`;
+      case 'FREE':
+        return 'Free';
       case 'TRIAL_EXPIRED':
         return 'Masa Trial Berakhir';
       case 'VIP_EXPIRED':
@@ -397,6 +405,7 @@ export function AppNavbar() {
           </nav>
         </div>
       )}
+      {logoutError && <p role="alert" className="mx-auto mt-2 max-w-7xl text-sm text-[#9B3B45]">{logoutError}</p>}
     </header>
   );
 }
