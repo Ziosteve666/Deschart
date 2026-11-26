@@ -12,7 +12,9 @@ from pydantic import ValidationError
 from anyio import create_task_group, to_thread
 
 from app.market_data.models import normalize
+from .access import enabled
 from .analysis import Analysis, reason_text
+from .database import verify_database
 from .jobs import JOB_LABELS, OUTCOME_LABELS, Coordinator, job_view, recent_sessions
 from .market import FixtureProvider, ProviderFailure, configured_provider
 from .store import JobConflict, PostgresStore
@@ -20,6 +22,7 @@ from .store import JobConflict, PostgresStore
 CONFLICTS = {
     "scan_cooldown": "Tunggu sekitar satu menit sebelum memulai pemindaian berikutnya.",
     "retry_unavailable": "Pemindaian ini tidak dapat diulang untuk sesi sekarang.",
+    "paused_eod": "Auto EOD sedang nonaktif dan masih memiliki pekerjaan tertunda.",
     "active_other_source": "Pemindaian dari sumber sebelumnya masih berjalan.",
 }
 
@@ -31,14 +34,30 @@ def authorized(header: str | None, token: str | None):
         raise HTTPException(401, "Kode akses pemindaian tidak cocok.")
 
 
-def create_router(provider=None, store=None, *, limit=None) -> APIRouter:
+def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixture_eod=False) -> APIRouter:
     provider = configured_provider() if provider is None else provider
     dsn = os.getenv("DESCHART_B3_DATABASE_URL") or os.getenv("DESCHART_DATABASE_URL")
     store = PostgresStore(dsn) if store is None and dsn else store
-    limit = int(os.getenv("DESCHART_B3_SCAN_LIMIT", "12")) if limit is None else limit
+    if limit is None:
+        try:
+            limit = int(os.getenv("DESCHART_B3_SCAN_LIMIT", "5" if uat else "12"))
+        except ValueError:
+            raise ValueError("DESCHART_B3_SCAN_LIMIT must be an integer") from None
     if not 1 <= limit <= 24:
         raise ValueError("DESCHART_B3_SCAN_LIMIT must be in 1..24")
-    coordinator = Coordinator(provider, store, limit) if provider and store else None
+    if uat and limit > 5:
+        raise ValueError("Hosted UAT permits at most 5 tickers per scan")
+    eod_enabled = enabled("DESCHART_B3_EOD_ENABLED")
+    if eod_enabled and (provider is None or isinstance(provider, FixtureProvider)):
+        raise ValueError("Auto EOD requires a licensed provider")
+    if eod_enabled:
+        eod_token = os.getenv("DESCHART_B3_EOD_TOKEN", "")
+        if not dsn or len(eod_token) < 24 or eod_token == os.getenv("DESCHART_B3_SCAN_TOKEN"):
+            raise ValueError("Auto EOD requires its own secret and a database connection")
+    if test_fixture_eod and (uat or not isinstance(provider, FixtureProvider)):
+        raise ValueError("Fixture Auto EOD override is for isolated fixture tests")
+    eod_enabled = eod_enabled or test_fixture_eod
+    coordinator = Coordinator(provider, store, limit, eod_enabled=eod_enabled) if provider and store else None
     profile_slots = BoundedSemaphore(2)
 
     def resume_on_startup():
@@ -50,6 +69,8 @@ def create_router(provider=None, store=None, *, limit=None) -> APIRouter:
 
     @asynccontextmanager
     async def lifespan(_app):
+        if uat:
+            await to_thread.run_sync(verify_database, dsn)
         async with create_task_group() as group:
             if coordinator:
                 group.start_soon(to_thread.run_sync, resume_on_startup)
@@ -123,6 +144,8 @@ def create_router(provider=None, store=None, *, limit=None) -> APIRouter:
     def submit(kind, background, authorization, session, retry=None):
         manual_token = os.getenv("DESCHART_B3_SCAN_TOKEN")
         eod_token = os.getenv("DESCHART_B3_EOD_TOKEN")
+        if kind == "eod" and not eod_enabled:
+            raise HTTPException(404, "Auto EOD belum diaktifkan.")
         if manual_token and eod_token and secrets.compare_digest(manual_token.encode(), eod_token.encode()):
             raise HTTPException(503, "Akses Manual Scan dan Auto EOD belum disiapkan terpisah.")
         authorized(authorization, manual_token if kind == "manual" else eod_token)
@@ -143,12 +166,16 @@ def create_router(provider=None, store=None, *, limit=None) -> APIRouter:
             raise HTTPException(503, "Penyimpanan pemindaian belum dapat dihubungi.") from None
 
     @router.post("/scans", status_code=202)
-    def start(background: BackgroundTasks, authorization: str | None = Header(default=None)):
-        return submit("manual", background, authorization, None)
+    def start(background: BackgroundTasks, authorization: str | None = Header(default=None),
+              x_deschart_scan_token: str | None = Header(default=None)):
+        credential = "Bearer " + x_deschart_scan_token if x_deschart_scan_token is not None else authorization
+        return submit("manual", background, credential, None)
 
     @router.post("/scans/{job_id}/retry", status_code=202)
-    def retry_scan(job_id: UUID, background: BackgroundTasks, authorization: str | None = Header(default=None)):
-        return submit("manual", background, authorization, None, retry=job_id)
+    def retry_scan(job_id: UUID, background: BackgroundTasks, authorization: str | None = Header(default=None),
+                   x_deschart_scan_token: str | None = Header(default=None)):
+        credential = "Bearer " + x_deschart_scan_token if x_deschart_scan_token is not None else authorization
+        return submit("manual", background, credential, None, retry=job_id)
 
     @router.post("/eod/trigger", status_code=202)
     def trigger_eod(background: BackgroundTasks, authorization: str | None = Header(default=None),
@@ -197,8 +224,8 @@ def create_router(provider=None, store=None, *, limit=None) -> APIRouter:
             raise HTTPException(503, "Riwayat Auto EOD belum dapat dibaca.") from None
         attempted = {job["session"] for job in history}
         return {
-            "mode": universe.mode, "expected_session": days[0] if days else None,
-            "missed_sessions": [day for day in days if day not in attempted],
+            "mode": universe.mode, "enabled": eod_enabled, "expected_session": days[0] if days else None,
+            "missed_sessions": [day for day in days if day not in attempted] if eod_enabled else [],
             "last_completed_session": completed["session"] if completed else None,
             "last_successful_update": completed["published_at"] if completed else None,
             "history": [{**job, "label": JOB_LABELS[job["status"]]} for job in history],

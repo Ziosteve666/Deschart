@@ -64,13 +64,17 @@ class PostgresStore:
             yield conn if row["locked"] else None
 
     def enqueue(self, scope: str, kind: str, session: date, universe: Universe, symbols: tuple[str, ...],
-                settings: dict, rules: str, retry: UUID | None = None):
+                settings: dict, rules: str, retry: UUID | None = None, *, eod_enabled=False):
+        if kind == "eod" and not eod_enabled:
+            raise JobConflict("paused_eod")
         with self.connection() as conn:
             conn.execute("select pg_advisory_xact_lock(%s)", (QUEUE_LOCK,))
             active = conn.execute(
                 """select * from deschart_market.b3_job where status in ('queued','running')"""
             ).fetchone()
             if active:
+                if active["kind"] == "eod" and not eod_enabled:
+                    raise JobConflict("paused_eod")
                 if active["scope"] != scope:
                     raise JobConflict("active_other_source")
                 return active
@@ -137,18 +141,20 @@ class PostgresStore:
             ).fetchall()
         return {**row, "outcomes": outcomes}
 
-    def retire_other_source(self, worker, scope: str):
+    def retire_other_source(self, worker, scope: str, *, eod_enabled=False):
         with self.connection(worker) as conn:
             conn.execute(
                 """update deschart_market.b3_job set status='failed', finished_at=now()
-                   where scope<>%s and status in ('queued','running')""", (scope,),
+                   where scope<>%s and status in ('queued','running') and (kind='manual' or %s)""",
+                (scope, eod_enabled),
             )
 
-    def pending(self, worker, scope: str):
+    def pending(self, worker, scope: str, *, eod_enabled=False):
         with self.connection(worker) as conn:
             return conn.execute(
                 """update deschart_market.b3_job set status='running', started_at=coalesce(started_at,now())
-                   where scope=%s and status in ('queued','running') returning *""", (scope,),
+                   where scope=%s and status in ('queued','running') and (kind='manual' or %s)
+                   returning *""", (scope, eod_enabled),
             ).fetchone()
 
     def processed(self, worker, job: UUID):

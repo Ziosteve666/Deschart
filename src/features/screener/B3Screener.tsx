@@ -149,7 +149,8 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
           </GlassPanel>
           {eod && <GlassPanel className="space-y-2 p-4 text-sm text-[#355674]">
             <h2 className="font-semibold text-[#223042]">Auto EOD</h2>
-            <p>Sesi yang ditunggu {eod.expected_session ? formatSession(eod.expected_session) : 'belum tersedia'}</p>
+            {!eod.enabled && <p>Auto EOD nonaktif.</p>}
+            {eod.enabled && <p>Sesi yang ditunggu {eod.expected_session ? formatSession(eod.expected_session) : 'belum tersedia'}</p>}
             <p>Sesi tuntas terakhir {eod.last_completed_session ? formatSession(eod.last_completed_session) : 'belum ada'}</p>
             {eod.last_successful_update && <p>Pembaruan berhasil {formatWib(eod.last_successful_update)}</p>}
             {eod.missed_sessions.length > 0 && <p>Belum dipindai {eod.missed_sessions.map(formatSession).join(', ')}</p>}

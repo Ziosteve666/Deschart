@@ -28,9 +28,9 @@ def runtime(monkeypatch):
     provider = FixtureProvider()
     provider.universe = provider.universe.model_copy(update={"source": "Test " + uuid4().hex})
     store = PostgresStore(dsn)
-    svc = Coordinator(provider, store, 5)
+    svc = Coordinator(provider, store, 5, eod_enabled=True)
     app = FastAPI()
-    app.include_router(create_router(provider, store, limit=5))
+    app.include_router(create_router(provider, store, limit=5, test_fixture_eod=True))
     return provider, store, svc, app
 
 
@@ -147,3 +147,20 @@ def test_retry_only_failed_or_unavailable_tickers(runtime, monkeypatch):
     assert client.post(f"/api/b3/scans/{ident}/retry", headers=MANUAL).json()["attempt"] == 2
     assert seen == ["UATE"]
     assert client.get(f"/api/b3/scans/{ident}").json()["status"] == "complete"
+
+
+def test_disabled_eod_does_not_resume_or_create_jobs(runtime):
+    provider, store, enabled, _ = runtime
+    queued = enabled.enqueue("eod", provider.clock.date())
+    try:
+        off = FastAPI()
+        off.include_router(create_router(provider, store, limit=5))
+        with TestClient(off) as client:
+            status = client.get("/api/b3/eod").json()
+            assert status["enabled"] is False and status["missed_sessions"] == []
+            assert client.post("/api/b3/eod/trigger", headers=EOD).status_code == 404
+            assert client.post("/api/b3/scans", headers=MANUAL).status_code == 409
+        entry = store.job(enabled.scope, queued["id"])
+        assert entry["status"] == "queued" and entry["started_at"] is None and not entry["outcomes"]
+    finally:
+        enabled.work(enabled.scope)

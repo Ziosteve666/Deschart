@@ -26,3 +26,22 @@
 - Batas bawaan 12 kode per job, maksimum konfigurasi 24, satu pemindaian aktif dan satu pemrosesan ticker pada satu waktu. Uji lokal dengan 80 candle sintetis per kode dan PostgreSQL TLS menghasilkan **0,076 dtk untuk 5**, **0,110 dtk untuk 12**, dan **0,238 dtk untuk 24**. Puncak RSS proses benchmark sekitar **43 MiB**. Worker Uvicorn lokal teramati sekitar **64 MiB RSS**. Pengukuran ini belum mencakup jaringan penyedia, panjang maksimum 512 candle untuk setiap ticker atau Render Free.
 - Render `deschart-cp1` di workspace Deschart terverifikasi berada di Singapore, Free, satu instance Node, auto-deploy off. Catatan deployment terakhir berstatus `live` pada `75b520f862d8f69b75ee7650f85800646dacf2f3`. B3 belum dideploy. Peluncuran gabungan menggunakan `backend/build.sh`, `backend/start.sh` dan `/healthz` setelah persetujuan deployment.
 - BEI menawarkan Equity EoD dan opsi real-time/delayed dengan lisensi yang berbeda. DESCHART masih memerlukan konfirmasi tertulis atas hak penyimpanan, penayangan dan distribusi sesuai audiens. [Layanan Data BEI](https://www.idx.co.id/id/produk/layanan-data-bei/) · [Syarat Yahoo](https://legal.yahoo.com/us/en/yahoo/terms/otos/index.html)
+
+## Penutupan B3 · 26 November 2026
+
+Baseline penutupan adalah `5f56e299ea313502930c372c836a5091985eb5ad` pada `feat/deschart-b3-live-integration`.
+
+| Checkpoint closure | Status | Bukti |
+| --- | --- | --- |
+| CP0 · Supabase | PARTIAL | Tiga migrasi dan RLS terkonfirmasi. Uji SQL hosted dengan rollback membuktikan hak role dan penolakan untuk role browser. Setelah rollback, jumlah job dan snapshot B3 tetap nol. Login TLS dengan hostname benar serta penolakan hostname salah diuji pada PostgreSQL 17 lokal. DSN hosted yang disetujui belum tersedia. |
+| CP1 · Render | PASS persiapan | Build bersih menyelesaikan TypeScript, Vite, pemasangan Bun 1.4.5, uv 0.13.9, CPython 3.12.14 dan dependensi terkunci. Proses lokal menyajikan aset, SPA dan health check. Dashboard menunjukkan CP1 masih `live`; uji cold-start dan memori hosted menunggu deployment. |
+| CP2 · Akses UAT | PASS lokal | Aplikasi, aset, dan API fixture memerlukan kata sandi UAT. Manual Scan memerlukan token terpisah dan terbatas pada lima kode. Startup berhenti bila login PostgreSQL tidak lolos. |
+| CP3 · Alur UAT | PASS lokal | Chromium desktop/mobile melewati akses UAT, Demo VIP, Manual Scan dengan kode salah dan benar, profil, indikator, marker Golden Cross, BOW/BOB, serta pemuatan ulang gambar dan catatan. Browser menampilkan kondisi tanpa sinyal RSI untuk fixture tersebut. Tes backend memeriksa kasus sinyal RSI, data basi, retry, finalitas dan hasil parsial. Hasil scan tetap tersedia setelah proses dimulai ulang. |
+| CP4 · Auto EOD | PASS dalam kondisi OFF | Trigger ditolak dan pekerjaan EOD yang tertunda tetap berhenti saat proses mulai ulang. Penyedia fixture ditolak bila mode EOD diaktifkan. Tes terisolasi tetap menjalankan alur EOD termasuk percobaan ulang dan penolakan data provisional. |
+| CP5 · Penyedia dan Opus | PASS persiapan | Checklist penyedia dipublikasikan. Feed, harga langganan dan lisensi komersial belum tersedia. Mesin analisis dan Wilder RSI10 dipertahankan. |
+| CP6 · Verifikasi fokus | PASS lokal | 27 tes backend relevan lulus. Uji API memeriksa HTTP 401, 404 untuk EOD nonaktif, mode fixture, batas scan, rute SPA, aset, dan `/healthz`. Log pengujian bebas dari nilai rahasia yang dipakai runtime. |
+| CP7 · Git | PASS | Perubahan tercatat pada branch B3. SHA akhir dan kecocokan remote dilaporkan pada hasil eksekusi. |
+
+Build lokal dari checkout bersih selesai sekitar **12,3 detik**. Dua startup proses lokal, termasuk probe TLS, mencapai health check dalam **1,454** dan **0,401 detik**. Beban browser pada proses pertama mencapai **71,6 MiB RSS**. Pengukuran ini memakai database lokal. Jeda bangun dan penggunaan memori Render harus dicatat setelah deployment yang disetujui.
+
+Rilis UAT memerlukan DSN khusus dan CA Supabase, kata sandi UAT dan kode Manual Scan melalui pengaturan rahasia Render, serta persetujuan founder. Pengaturan, pemeriksaan, dan rollback ke CP1 tercantum pada [panduan UAT Render](hosted-uat.md).

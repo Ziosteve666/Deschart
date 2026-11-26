@@ -2,21 +2,23 @@
 
 ## UAT satu layanan
 
-Siapkan Node/Bun, Python 3.12 dan uv. Gunakan satu PostgreSQL uji yang sudah menerapkan tiga migrasi DESCHART, dengan role `deschart_backend` dan TLS terverifikasi. Simpan DSN dan dua kode akses berbeda melalui pengaturan rahasia server. Kode akses Manual Scan diberikan hanya kepada peserta UAT. Kode Auto EOD berada di penyimpanan rahasia penjadwal.
+Pengaturan deployment, kredensial Supabase, pemeriksaan hosted dan rollback tersedia di [panduan UAT Render](hosted-uat.md).
+
+Siapkan Node/Bun, Python 3.12 dan uv. Gunakan satu PostgreSQL uji yang sudah menerapkan tiga migrasi DESCHART, dengan role `deschart_backend` dan TLS terverifikasi. Simpan DSN, kata sandi UAT, dan kode Manual Scan melalui pengaturan rahasia server. Berikan akses hanya kepada peserta UAT. Token Auto EOD disiapkan secara terpisah saat feed berlisensi sudah siap.
 
 ```sh
 VITE_DESCHART_B3=1 sh backend/build.sh
-DESCHART_B3_PROVIDER=fixture DESCHART_B3_SCAN_LIMIT=12 sh backend/start.sh
+DESCHART_B3_PROVIDER=fixture DESCHART_B3_SCAN_LIMIT=5 sh backend/start.sh
 ```
 
 - `DESCHART_B3_DATABASE_URL` atau `DESCHART_DATABASE_URL` memakai `sslmode=verify-full` dan root CA yang cocok dengan hostname. Gunakan koneksi langsung atau session pooler port 5432. Kunci kerja PostgreSQL bertahan selama sesi, sehingga mode transaction pooler tidak cocok.
-- `DESCHART_B3_SCAN_TOKEN` dan `DESCHART_B3_EOD_TOKEN` masing-masing minimal 24 karakter dan berbeda. Scan tersambung ketika DSN dikonfigurasi. Profil saham tetap bisa dibuka dalam mode fixture tanpa DSN.
+- Di Render, mode fixture mewajibkan `DESCHART_B3_UAT=1` dan tiga rahasia runtime pada panduan UAT Render. Profil dapat dibuka tanpa database dalam konfigurasi lokal di luar mode UAT terproteksi.
 - Pilih **Demo VIP Aktif**, buka tab **Manual Scan**, masukkan kode UAT, lalu buka hasil atau salah satu profil fixture. Hasil bawaan menampilkan tiga saham berhasil, satu dilewati karena likuiditas, dan satu data belum tersedia.
 - Cari kode saham di Screener dan pilih **Buka profil** untuk memakai Planner di luar hasil scan. Tautan dari baris hasil membuka harga dan analisis yang disimpan pada saat scan.
-- Jalankan probe dari runtime yang menggunakan kredensial Supabase. Dari direktori `backend`, gunakan `uv run --no-dev python -m tools.verify_b3_login`. Probe menulis dan membaca satu receipt dalam transaksi rollback, memeriksa TLS dan memastikan penulisan di luar hak role ditolak.
+- Jalankan probe dari runtime yang menggunakan kredensial Supabase. Dari direktori `backend`, gunakan `uv run --no-dev python -m tools.verify_b3_login`. Probe menulis dan membaca snapshot dalam transaksi rollback, memeriksa TLS dan memastikan perubahan snapshot di luar hak role ditolak.
 - Suite lengkap dari direktori `backend` memakai `uv run --locked python -m pytest -q` setelah build React. Set `DESCHART_B3_TEST_DSN` ke **database uji terpisah** untuk menjalankan tes integrasi yang menyimpan job sintetis. Tes kebijakan Supabase dalam `verify_hosted.sql` memakai rollback.
 
-Pengaturan runtime tanpa `DESCHART_B3_PROVIDER` menutup layanan analisis B3. UI B3 memakai flag build dan menampilkan kegagalan API secara eksplisit. Build tanpa flag tetap menggunakan alur demo yang sudah ada. `render.yaml` mempertahankan konfigurasi deployment yang ada. Render gabungan membutuhkan Node/Bun, Python 3.12 dan uv pada saat build, serta proses tunggal Uvicorn pada `PORT`.
+Pengaturan runtime tanpa `DESCHART_B3_PROVIDER` menutup layanan analisis B3. UI B3 memakai flag build dan menampilkan kegagalan API secara eksplisit. Build tanpa flag tetap menggunakan alur demo yang sudah ada. `render.yaml` mempertahankan konfigurasi deployment yang ada. Build Render gabungan memakai `sh backend/render-build.sh`. Node/Bun menyediakan build React, skrip memasang uv dan Python yang dipatok, lalu satu proses Uvicorn berjalan pada `PORT`.
 
 ## Integrasi penyedia data
 
@@ -28,7 +30,7 @@ Pemindaian memakai urutan manifest hingga batas yang dikonfigurasi. Batas ini be
 
 ## Auto EOD
 
-Penjadwal eksternal menjalankan `backend/tools/trigger_eod.sh` dari runner dengan akses ke origin HTTPS B3. Simpan `DESCHART_B3_EOD_URL` dan `DESCHART_B3_EOD_TOKEN` pada runner. Contoh workflow GitHub di `.github/workflows/deschart-b3-eod.yml` memakai jam 16.37, 17.37 dan 18.37 WIB di hari kerja dan hanya berjalan bila variabel `DESCHART_B3_EOD_ENABLED=1`. GitHub Actions membaca event terjadwal dari default branch, sehingga workflow dalam feature branch ini belum aktif. Untuk UAT sebelum persetujuan penggabungan, gunakan runner eksternal yang diizinkan dan panggil skrip yang sama.
+Penjadwal eksternal menjalankan `backend/tools/trigger_eod.sh` dari runner dengan akses ke origin HTTPS B3. Simpan `DESCHART_B3_EOD_URL` dan `DESCHART_B3_EOD_TOKEN` pada runner. Contoh workflow GitHub di `.github/workflows/deschart-b3-eod.yml` memakai jam 16.37, 17.37 dan 18.37 WIB di hari kerja dan hanya berjalan bila variabel `DESCHART_B3_EOD_ENABLED=1`. GitHub Actions membaca event terjadwal dari default branch, sehingga workflow dalam feature branch ini belum aktif. Server menonaktifkan Auto EOD secara bawaan, termasuk saat melanjutkan pekerjaan yang tertunda setelah restart. Untuk mengaktifkannya kelak, verifikasi koneksi hosted dan feed berlisensi, atur `DESCHART_B3_PROVIDER=licensed` di luar mode fixture serta aktifkan `DESCHART_B3_EOD_ENABLED=1` pada server. Set token EOD yang berbeda dari token Manual Scan pada server dan penjadwal. Aktifkan variabel penjadwal hanya setelah persetujuan. Selama workflow berada di feature branch, gunakan runner eksternal yang disetujui bila perlu menjadwalkan skrip.
 
 Server memeriksa kalender dan tanggal target, finalitas penyedia, serta hasil per kode saham. Tiga sesi bursa terbaru dapat diperiksa sebagai sesi terlewat. Pengulangan sesi lama memerlukan envelope historis yang memang diterbitkan untuk sesi tersebut. Snapshot sesi terbaru tidak diberi tanggal mundur. Job dapat diulang maksimal tiga percobaan dengan jarak minimum satu menit. Progres tiap kode tersimpan dan dapat dilanjutkan ketika proses mulai kembali. Skrip keluar dengan status gagal jika sesi belum tuntas atau hasilnya sebagian.
 
@@ -44,6 +46,6 @@ Server memeriksa kalender dan tanggal target, finalitas penyedia, serta hasil pe
 | `POST /api/b3/eod/trigger`, `GET /api/b3/eod` | Pemicu khusus penjadwal dan riwayat sesi. Pertahankan akses mesin terpisah dari sesi akun. |
 
 - Empat tabel privat `deschart_market.b3_snapshot`, `b3_analysis`, `b3_job` dan `b3_outcome` ada di luar jalur Data API browser. Akses memakai `deschart_backend` dengan `SET LOCAL ROLE deschart_market_writer`. Snapshot dan analisis bersifat append-only. Role hanya dapat memperbarui kolom proses yang diperlukan.
-- B3 mengaktifkan pembacaan dataset secara eksplisit untuk UAT. B4 perlu menerapkan otorisasi server untuk pembacaan sesuai kontrak lisensi dan entitlement. Login demo, Watchlist, gambar dan catatan masih lokal di browser. Sinkronisasi akun memerlukan penyimpanan per pemilik dan kebijakan RLS terpisah.
+- UAT di Render melindungi pembacaan dataset, halaman dan aset dengan autentikasi akses yang terpisah dari Demo VIP. B4 perlu menerapkan otorisasi server untuk pembacaan sesuai kontrak lisensi dan entitlement. Login demo, Watchlist, gambar dan catatan masih lokal di browser. Sinkronisasi akun memerlukan penyimpanan per pemilik dan kebijakan RLS terpisah.
 - `rsi.OwnerConfig` menerima `{"schema_version":"rsi-owner.v1","period":10}`. Hubungkan Headquarter ke penyimpanan revisi dengan audit, pemilik dan waktu berlaku. Setiap job menyimpan pengaturan yang dipakai. Publikasi berikutnya memakai revisi baru.
 - Billing memerlukan keputusan penyedia pembayaran, identitas pengguna yang tervalidasi, penyimpanan rahasia server, verifikasi tanda tangan webhook, idempotensi transaksi, dan aturan pemberian entitlement. B3 menyediakan titik otorisasi API untuk integrasi itu. Keputusan trial, VIP, voucher dan checkout berada di B4.

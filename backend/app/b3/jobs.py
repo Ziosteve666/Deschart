@@ -54,10 +54,11 @@ def job_view(job: dict, outcomes: tuple | list[dict] = ()) -> dict:
 
 
 class Coordinator:
-    def __init__(self, provider: Provider, store: PostgresStore, limit: int):
+    def __init__(self, provider: Provider, store: PostgresStore, limit: int, *, eod_enabled=False):
         self.provider = provider
         self.store = store
         self.limit = limit
+        self.eod_enabled = eod_enabled
 
     def now(self):
         return self.provider.clock if isinstance(self.provider, FixtureProvider) else datetime.now(timezone.utc)
@@ -71,14 +72,14 @@ class Coordinator:
         universe = self.provider.universe
         return self.store.enqueue(self.scope, kind, session, universe,
                                   (*universe.symbols, *universe.unavailable)[:self.limit],
-                                  Analysis().config, RULES, retry=retry)
+                                  Analysis().config, RULES, retry=retry, eod_enabled=self.eod_enabled)
 
     def work(self, scope: str, *, startup=False):
         try:
             with self.store.worker() as worker:
                 if worker is not None:
                     if startup:
-                        self.store.retire_other_source(worker, scope)
+                        self.store.retire_other_source(worker, scope, eod_enabled=self.eod_enabled)
                     self._run(worker, scope)
         except Exception:
             # Job rows and completed outcomes survive. A future trigger can resume.
@@ -86,7 +87,7 @@ class Coordinator:
             LOG.error("B3 scan interrupted; durable progress retained")
 
     def _run(self, worker, scope):
-        job = self.store.pending(worker, scope)
+        job = self.store.pending(worker, scope, eod_enabled=self.eod_enabled)
         if not job:
             return
         if (job["rules"] != RULES or job["universe"]["revision"] != self.provider.universe.revision

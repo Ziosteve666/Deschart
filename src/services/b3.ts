@@ -101,6 +101,7 @@ export interface MarketStatus {
 }
 
 export interface EodStatus {
+  enabled: boolean;
   expected_session: string | null;
   missed_sessions: string[];
   last_completed_session: string | null;
@@ -175,6 +176,6 @@ export const b3 = {
   ),
   start: (token: string, retry?: string) => request<Job>(retry ? `/scans/${retry}/retry` : '/scans', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { 'X-Deschart-Scan-Token': token },
   }),
 };
