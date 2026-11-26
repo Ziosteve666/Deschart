@@ -1,20 +1,22 @@
 """Bounded ingestion of operator-approved IDX datasets. Fixture data is isolated."""
 import json
 import os
-from datetime import datetime, time, timezone
+from collections import deque
+from datetime import date, datetime, time, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
 from math import ceil, sin
 from pathlib import Path
-from threading import Lock
+from threading import RLock
 from time import monotonic, sleep
 from typing import Literal, Protocol, Self
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from pydantic import AwareDatetime, Field, ValidationError, model_validator
+from pydantic import AwareDatetime, Field, model_validator
 
+from app.b5.feed import CorporateActions, FeedAudit, FeedContract
 from app.engines.b2.common import MarketSnapshot
 from app.engines.b2.trade_planner import SessionReference
 from app.engines.calendar import expected_last_candle_date, previous_trading_day
@@ -36,6 +38,7 @@ class Universe(Record):
     symbols: tuple[str, ...] = Field(min_length=1, max_length=2000)
     unavailable: tuple[str, ...] = Field(default=(), max_length=2000)
     gaps: tuple[str, ...] = Field(default=(), max_length=50)
+    feed: FeedContract | None = None
 
     @model_validator(mode="after")
     def valid_universe(self) -> Self:
@@ -44,6 +47,8 @@ class Universe(Record):
             raise ValueError("Universe must contain unique normalized tickers")
         if (self.mode == "fixture") != (self.permission == "synthetic_uat_only"):
             raise ValueError("Inconsistent source permission")
+        if self.mode == "fixture" and self.feed is not None:
+            raise ValueError("Fixture cannot declare licensed feed metadata")
         return self
 
 
@@ -52,6 +57,7 @@ class MarketData(Record):
     revision: str = Field(min_length=1, max_length=100)
     published_at: AwareDatetime
     reference: SessionReference | None = None
+    audit: FeedAudit | None = None
 
     @model_validator(mode="after")
     def source_timestamp(self) -> Self:
@@ -74,6 +80,7 @@ class Provider(Protocol):
     @property
     def universe(self) -> Universe: ...
     def history(self, ticker: str) -> MarketData: ...
+    def corporate_actions(self) -> CorporateActions: ...
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -97,13 +104,18 @@ class OperatorProvider:
     """Fetch one validated envelope per ticker via a supplied directory or HTTPS feed."""
 
     def __init__(self, manifest: Path, directory: Path | None, endpoint: str | None, token: str | None,
-                 *, ttl: int = 90):
+                 *, ttl: int = 90, approval: str | None = None):
         self.manifest = manifest
         self.directory = directory
         self.endpoint = endpoint
         self.token = token
         self.ttl = ttl
-        self._lock = Lock()
+        self.approval = approval
+        self._lock = RLock()
+        self._requests = deque()
+        self._request_day = None
+        self._daily_requests = 0
+        self._outage_until = 0
         self._cache = {}
         self._manifest = None
         self._manifest_mtime = None
@@ -122,50 +134,132 @@ class OperatorProvider:
 
     @property
     def universe(self) -> Universe:
-        try:
-            mtime = self.manifest.stat().st_mtime_ns
-            if self._manifest is None or mtime != self._manifest_mtime:
-                raw = self._read(self.manifest)
-                if len(raw) > MAX_RESPONSE:
-                    raise ValueError("Universe exceeds size limit")
-                data = Universe.model_validate_json(raw)
-                if data.mode != "licensed":
-                    raise ValueError("Operator source requires explicit redistribution permission")
-                self._manifest, self._manifest_mtime = data, mtime
-            return self._manifest
-        except (OSError, ValueError) as exc:
-            raise ProviderFailure("universe_unavailable") from exc
+        with self._lock:
+            try:
+                mtime = self.manifest.stat().st_mtime_ns
+                if self._manifest is None or mtime != self._manifest_mtime:
+                    raw = self._read(self.manifest)
+                    if len(raw) > MAX_RESPONSE:
+                        raise ValueError("Universe exceeds size limit")
+                    data = Universe.model_validate_json(raw)
+                    if data.mode != "licensed":
+                        raise ValueError("Operator source requires explicit redistribution permission")
+                    if self.approval and (data.feed is None or data.feed.approval_ref != self.approval
+                                          or data.source == FixtureProvider.universe.source
+                                          or set((*data.symbols, *data.unavailable)) & FIXTURE_SYMBOLS):
+                        raise ValueError("Licensed dataset approval or isolation failed")
+                    self._manifest, self._manifest_mtime = data, mtime
+                    self._cache.clear()
+                return self._manifest
+            except (OSError, ValueError) as exc:
+                raise ProviderFailure("universe_unavailable") from exc
 
     @staticmethod
     def _read(path: Path) -> bytes:
         with path.open("rb") as stream:
             return stream.read(MAX_RESPONSE + 1)
 
-    def _download(self, symbol: str) -> bytes:
+    def _reserve_request(self, contract: FeedContract | None) -> None:
+        if contract is None:
+            return
+        now = monotonic()
+        local = datetime.now(JAKARTA)
+        if self._request_day != local.date():
+            self._request_day = local.date()
+            self._daily_requests = 0
+        if self._daily_requests >= contract.requests_per_day:
+            tomorrow = datetime.combine(local.date() + timedelta(days=1), time.min, JAKARTA)
+            self._backoff_until = now + (tomorrow - local).total_seconds()
+            raise ProviderFailure("provider_rate_limited")
+        while self._requests and self._requests[0] <= now - 60:
+            self._requests.popleft()
+        if len(self._requests) >= contract.requests_per_minute:
+            self._backoff_until = self._requests[0] + 60
+            raise ProviderFailure("provider_rate_limited")
+        self._requests.append(now)
+        self._daily_requests += 1
+
+    def _download(self, resource: str, contract: FeedContract | None) -> bytes:
         headers = {"Accept": "application/json"}
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
-        request = Request(f"{self.endpoint.rstrip('/')}/{symbol}.json", headers=headers)
+        request = Request(f"{self.endpoint.rstrip('/')}/{resource}", headers=headers)
         for attempt in range(2):
+            self._reserve_request(contract)
             try:
                 with self._opener.open(request, timeout=4) as response:
                     return response.read(MAX_RESPONSE + 1)
             except HTTPError as exc:
+                retry = exc.headers.get("Retry-After", "")
+                exc.close()
                 if exc.code == 404:
                     raise ProviderFailure("missing_snapshot") from exc
-                retry = exc.headers.get("Retry-After", "")
                 if exc.code == 429 or (exc.code == 503 and retry):
                     self._backoff_until = monotonic() + _retry_after(retry)
                     raise ProviderFailure("provider_rate_limited") from exc
                 if attempt or exc.code not in (502, 503, 504):
+                    self._outage_until = monotonic() + 30
                     raise ProviderFailure("provider_unavailable") from exc
             except (URLError, TimeoutError, OSError) as exc:
                 if attempt:
+                    self._outage_until = monotonic() + 30
                     raise ProviderFailure("provider_unavailable") from exc
             sleep(.25)
         raise AssertionError("Unreachable provider retry state")
 
-    def history(self, ticker: str) -> MarketData:
+    def _load(self, resource, universe, parse):
+        cached = self._cache.get(resource)
+        if cached and monotonic() < cached[0]:
+            return cached[1]
+        if monotonic() < self._backoff_until:
+            raise ProviderFailure("provider_rate_limited")
+        if monotonic() < self._outage_until:
+            # Still check the hard request limit before reporting an outage.
+            if universe.feed and self._request_day == datetime.now(JAKARTA).date() and (
+                self._daily_requests >= universe.feed.requests_per_day
+            ):
+                self._reserve_request(universe.feed)
+            raise ProviderFailure("provider_unavailable")
+        try:
+            raw = self._read(self.directory / resource) if self.directory else self._download(resource, universe.feed)
+            if len(raw) > MAX_RESPONSE:
+                raise ProviderFailure("invalid_snapshot")
+            data = parse(raw)
+        except FileNotFoundError as exc:
+            raise ProviderFailure("missing_snapshot") from exc
+        except ValueError as exc:
+            raise ProviderFailure("invalid_snapshot") from exc
+        except OSError as exc:
+            raise ProviderFailure("provider_unavailable") from exc
+        if len(self._cache) >= 32 and resource not in self._cache:
+            self._cache.pop(next(iter(self._cache)))
+        self._cache[resource] = (monotonic() + self.ttl, data)
+        return data
+
+    @staticmethod
+    def _verify(data: MarketData, universe: Universe, symbol: str, session: date | None) -> MarketData:
+        if data.snapshot.ticker != symbol or data.snapshot.source != universe.source:
+            raise ProviderFailure("invalid_snapshot")
+        if universe.feed is None:
+            return data
+        audit = data.audit
+        contract = universe.feed
+        calendar = contract.calendar
+        tail = data.snapshot.candles[-1]
+        local_publication = data.published_at.astimezone(JAKARTA)
+        if (audit is None or audit.dataset != contract.dataset or audit.universe_revision != universe.revision
+                or audit.calendar_revision != calendar.revision or data.snapshot.adjustment == "unknown"
+                or (data.snapshot.adjustment != "raw" and not audit.adjustment_method)
+                or any(not calendar.is_session(bar.date) for bar in data.snapshot.candles)
+                or (tail.finality == "final" and tail.date == local_publication.date()
+                    and local_publication.time() < calendar.final_not_before)
+                or data.snapshot.as_of > datetime.now(timezone.utc)):
+            raise ProviderFailure("invalid_snapshot")
+        if session is not None and (tail.date != session or tail.finality != "final"):
+            raise ProviderFailure("session_incomplete")
+        return data
+
+    def history(self, ticker: str, *, session: date | None = None) -> MarketData:
         symbol = normalize(ticker)
         with self._lock:
             universe = self.universe
@@ -173,31 +267,37 @@ class OperatorProvider:
                 raise ProviderFailure("coverage_unavailable")
             if symbol not in universe.symbols:
                 raise ProviderFailure("unsupported")
-            key = (self._manifest_mtime, symbol)
-            cached = self._cache.get(key)
-            if cached and monotonic() < cached[0]:
-                return cached[1]
-            if monotonic() < self._backoff_until:
-                raise ProviderFailure("provider_rate_limited")
-            try:
-                raw = self._read(self.directory / f"{symbol}.json") if self.directory else self._download(symbol)
-                if len(raw) > MAX_RESPONSE:
-                    raise ProviderFailure("invalid_snapshot")
+            if session is not None and (not universe.feed or not universe.feed.calendar.is_session(session)):
+                raise ProviderFailure("session_incomplete")
+
+            def parse(raw):
                 if json.loads(raw) == {"status": "suspended"}:
                     raise ProviderFailure("suspended")
-                data = MarketData.model_validate_json(raw)
-            except FileNotFoundError as exc:
-                raise ProviderFailure("missing_snapshot") from exc
-            except (ValidationError, ValueError) as exc:
-                raise ProviderFailure("invalid_snapshot") from exc
-            except OSError as exc:
-                raise ProviderFailure("provider_unavailable") from exc
-            if data.snapshot.ticker != symbol or data.snapshot.source != universe.source:
-                raise ProviderFailure("invalid_snapshot")
-            if len(self._cache) >= 32:
-                self._cache.pop(next(iter(self._cache)))
-            self._cache[key] = (monotonic() + self.ttl, data)
-            return data
+                return self._verify(MarketData.model_validate_json(raw), universe, symbol, session)
+
+            resource = f"sessions/{session}/{symbol}.json" if session else f"{symbol}.json"
+            return self._load(resource, universe, parse)
+
+    def corporate_actions(self) -> CorporateActions:
+        with self._lock:
+            universe = self.universe
+            if universe.feed is None or not universe.feed.corporate_actions:
+                raise ProviderFailure("corporate_actions_unavailable")
+
+            def parse(raw):
+                data = CorporateActions.model_validate_json(raw)
+                if (data.source != universe.source or data.dataset != universe.feed.dataset
+                        or data.universe_revision != universe.revision
+                        or data.published_at > datetime.now(timezone.utc)):
+                    raise ProviderFailure("invalid_snapshot")
+                return data
+
+            try:
+                return self._load("corporate-actions.json", universe, parse)
+            except ProviderFailure as exc:
+                if str(exc) in ("provider_rate_limited", "provider_unavailable"):
+                    raise
+                raise ProviderFailure("corporate_actions_unavailable") from exc
 
 
 class FixtureProvider:
@@ -206,6 +306,9 @@ class FixtureProvider:
     universe = Universe(mode="fixture", source="Data sintetis DESCHART", revision="uat.1", updated_at=clock,
                         permission="synthetic_uat_only", symbols=("UATA", "UATB", "UATC", "UATD"),
                         unavailable=("UATE",), gaps=("Cakupan uji memakai kode saham rekaan.",))
+
+    def corporate_actions(self) -> CorporateActions:
+        raise ProviderFailure("corporate_actions_unavailable")
 
     @lru_cache(maxsize=4)
     def history(self, ticker: str) -> MarketData:
@@ -235,6 +338,9 @@ class FixtureProvider:
         return MarketData(snapshot=snap, published_at=self.clock, revision=self.universe.revision)
 
 
+FIXTURE_SYMBOLS = frozenset((*FixtureProvider.universe.symbols, *FixtureProvider.universe.unavailable))
+
+
 def configured_provider() -> Provider | None:
     mode = os.getenv("DESCHART_B3_PROVIDER", "disabled")
     if mode == "disabled":
@@ -244,6 +350,12 @@ def configured_provider() -> Provider | None:
     if mode == "licensed":
         manifest = Path(os.environ["DESCHART_B3_UNIVERSE"])
         directory = os.getenv("DESCHART_B3_DATA_DIR")
-        return OperatorProvider(manifest, Path(directory) if directory else None,
-                                os.getenv("DESCHART_B3_FEED_URL"), os.getenv("DESCHART_B3_FEED_TOKEN"))
+        approval = os.getenv("DESCHART_B5_DATA_APPROVAL", "").strip()
+        endpoint = os.getenv("DESCHART_B3_FEED_URL")
+        token = os.getenv("DESCHART_B3_FEED_TOKEN")
+        if not approval:
+            raise ValueError("Licensed data requires a configured approval reference")
+        if endpoint and not token:
+            raise ValueError("Licensed HTTPS data requires a provider credential")
+        return OperatorProvider(manifest, Path(directory) if directory else None, endpoint, token, approval=approval)
     raise ValueError("Unknown DESCHART_B3_PROVIDER")
