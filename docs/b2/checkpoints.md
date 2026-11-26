@@ -19,3 +19,7 @@ Read-only Render inventory confirmed deschart-cp1, Singapore, free, one instance
 | Snapshot, FileProvider, /api/version, test_legacy | Structural validation, limited calendar, operator data, immutable digest and internal-only legacy math. | Preserve B1 HTTP/DB shapes, donor golden and legacy modules. Require acquisition at/before evaluation, known price basis and calendar coverage. |
 
 Reviewed archived Opus report in full against the migrated paths. Numeric trend, gap, liquidity, stop and reward thresholds are policy assumptions. PSAR, MFI, score grades and donor fallback data are unnecessary for the corrected contracts. Data licensing, market-wide performance and profitability remain unverified.
+
+## CP2 – PASS
+
+Added b2/common.py, indicators.py and stochastic.py. Four parameterized pytest cases passed for mirrored H-0/H-1 crosses and H-2 exclusion, opposite-color following session, undefined ADX, source finality, partial volume, short/stale/illiquid inputs and acquisition-time replay. Default 10/5/5 SMA, 35/70 zones, median prior 20-session turnover Rp1 billion, minimum 55 final bars and ADX14 threshold 20 are configurable. Confirmed age is relative to the last final session. Signal date, latest evaluation session, ADX, trend and reasons are separate fields. Missing ADX yields UNKNOWN. There is no B2 confidence score.
