@@ -21,6 +21,8 @@ export PATH="$workdir/$release:$PATH"
 
 # The interpreter is part of the build artifact and is available after spin-up.
 export UV_PYTHON_INSTALL_DIR="$PWD/backend/.render-python"
+# Render can inject UV_NO_MANAGED_PYTHON; it conflicts with the managed interpreter choice.
+unset UV_NO_MANAGED_PYTHON
 export UV_PYTHON_PREFERENCE=only-managed
 export UV_LINK_MODE=copy
 export DESCHART_PYTHON_VERSION=3.12.14
