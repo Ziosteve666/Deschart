@@ -1,0 +1,94 @@
+"""Build a reproducible stock view from a single provider envelope."""
+import os
+from datetime import datetime
+
+
+from app.engines.b2 import presentation, rsi, stochastic, trade_planner
+from app.engines.b2.indicators import adx, sma, trend, wilder_rsi
+from .market import MarketData
+
+VERSION = "b3.v1"
+MISSING_MESSAGES = {
+    "unsupported": "Saham ini belum tercakup oleh penyedia data.",
+    "suspended": "Perdagangan saham ini tercatat sedang dihentikan.",
+    "coverage_unavailable": "Penyedia belum mempunyai data saham ini.",
+    "provider_unavailable": "Penyedia data belum dapat dihubungi.",
+    "provider_rate_limited": "Penyedia sedang membatasi permintaan. Coba lagi nanti.",
+    "universe_unavailable": "Daftar saham dari penyedia belum tersedia.",
+    "session_incomplete": "Penyedia belum mengonfirmasi penutupan sesi ini.",
+}
+
+
+def reason_text(code: str) -> str:
+    return MISSING_MESSAGES.get(code) or presentation.message((code,))
+
+
+class Analysis:
+    def __init__(self, settings: dict | None = None):
+        if settings is None:
+            raw = os.getenv("DESCHART_RSI_CONFIG")
+            period = rsi.OwnerConfig.model_validate_json(raw).period if raw is not None else 10
+            settings = {"rsi": {"period": period}, "stochastic": {}, "planner": {}}
+        self.rsi = rsi.Settings.model_validate(settings["rsi"])
+        self.stochastic = stochastic.Settings.model_validate(settings["stochastic"])
+        self.planner = trade_planner.Settings.model_validate(settings["planner"])
+
+    @property
+    def config(self) -> dict:
+        return {key: getattr(self, key).model_dump(mode="json") for key in ("rsi", "stochastic", "planner")}
+
+    def run(self, data: MarketData, at: datetime) -> dict:
+        snapshot = data.snapshot
+        stoch = stochastic.analyze(snapshot, at, self.stochastic, early_watch=True)
+        divergence = rsi.analyze(snapshot, at, self.rsi)
+        plan = trade_planner.analyze(snapshot, at, data.reference, self.planner, b3=True)
+        results = {"stochastic": stoch, "rsi": divergence, "planner": plan}
+        contracts = {key: value.model_dump(mode="json") for key, value in results.items()}
+        finalized = snapshot.candles if snapshot.candles[-1].finality == "final" else snapshot.candles[:-1]
+        current_trend = trend(finalized, True, adx(finalized, 14)[-1], 20) if finalized else "UNKNOWN"
+        views = {key: presentation.present(value, b3=True, bullish_trend=current_trend)
+                 .model_dump(mode="json", exclude_none=True) for key, value in results.items()}
+        primary = {stoch.status, divergence.status}
+        if "CALCULATION_ERROR" in primary or "INVALID_INPUT" in primary:
+            status = "failed"
+        elif "DATA_UNAVAILABLE" in primary:
+            status = "unavailable"
+        elif primary == {"BLOCKED"}:
+            status = "skipped"
+        else:
+            status = "success"
+        # A valid price preview can still have no authoritative screening signal.
+        prices_usable = not any(
+            reason in {"acquired_after_evaluation", "invalid_snapshot", "non_session_bar", "premature_finality",
+                       "unverified_finality", "stale", "stale_provisional", "calendar_unavailable",
+                       "unknown_adjustment", "session_gap", "inconsistent_traded_value"}
+            for result in (stoch, divergence) for reason in result.reasons
+        )
+        series = []
+        if prices_usable:
+            closes = [bar.close for bar in snapshot.candles]
+            k, d = stochastic.series(snapshot.candles, self.stochastic)
+            for bar, ma20, ma50, rsi_value, ks, ds in zip(
+                snapshot.candles, sma(closes, 20), sma(closes, 50),
+                wilder_rsi(closes, self.rsi.period), k, d, strict=True
+            ):
+                series.append({**bar.model_dump(mode="json"), "ma20": ma20, "ma50": ma50,
+                               "rsi": rsi_value, "k": ks, "d": ds})
+        markers = [
+            {"date": event.cross_date.isoformat(),
+             "label": "Golden Cross" if event.kind == "GOLDEN_CROSS" else "Death Cross"}
+            for event in stoch.items
+            if isinstance(event, stochastic.Signal) and event.state == "CONFIRMED_EOD"
+        ]
+        markers.extend({
+            "date": event.detected_at.isoformat(),
+            "label": presentation.divergence_title(event),
+        } for event in divergence.items if event.detected_at is not None)
+        return {
+            "version": VERSION, "ticker": snapshot.ticker, "status": status, "rsi_period": self.rsi.period,
+            "provenance": {"snapshot_id": data.snapshot_id, "source": snapshot.source, "revision": data.revision,
+                           "published_at": data.published_at.isoformat(), "acquired_at": snapshot.as_of.isoformat(),
+                           "session": snapshot.candles[-1].date.isoformat(), "finality": snapshot.candles[-1].finality,
+                           "adjustment": snapshot.adjustment, "evaluated_at": at.isoformat()},
+            "settings": self.config, "contracts": contracts, "views": views, "series": series, "markers": markers,
+        }

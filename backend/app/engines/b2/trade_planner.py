@@ -131,7 +131,7 @@ def _scenario(kind: Kind, bars, supports, resistances, volatility, session, tick
         if kind == "BOW" and in_zone:
             entry = min(entry, on_grid(close, tick, up=True))
         prior_volume = median(bar.volume for bar in bars[-21:-1])
-        meta.update(entry_zone=(zone_floor, trigger),
+        meta.update(entry_zone=(zone_floor, entry),
                     breakout_volume_ratio=bars[-1].volume / prior_volume
                     if kind == "BOB" and in_zone and prior_volume > 0 else None,
                     market_trend=trend(bars, True, adx(bars, 14)[-1], 20))

@@ -2,6 +2,8 @@
 from datetime import date
 from typing import Literal
 
+from pydantic import Field
+
 from app.market_data.models import Record
 from . import rsi, stochastic, trade_planner
 from .common import Result
@@ -43,7 +45,7 @@ MESSAGES = {
     "invalid_atr": "Rentang pergerakan harga belum dapat dihitung.",
     "missing_confirmed_base": "Level harga acuan belum terkonfirmasi.",
     "missing_confirmed_target": "Resistance untuk target belum terkonfirmasi.",
-    "stop_already_breached": "Harga sudah menyentuh atau melewati Stop Loss.",
+    "stop_already_breached": "Harga berada pada atau di bawah Stop Loss skenario.",
     "stop_outside_policy": "Jarak Stop Loss melampaui batas risiko.",
     "target_already_reached": "Harga sudah mencapai atau melewati target pertama.",
     "net_reward_below_veto": "Potensi hasil setelah biaya terlalu kecil dibanding risikonya.",
@@ -62,11 +64,11 @@ class Card(Record):
     detail: str
     signal_date: date | None = None
     trend: str | None = None
-    confirmation_date: date | None = None
-    support: float | None = None
-    resistance: float | None = None
-    entry_zone: tuple[int, int] | None = None
-    breakout_volume_ratio: float | None = None
+    confirmation_date: date | None = Field(default=None, exclude_if=lambda value: value is None)
+    support: float | None = Field(default=None, exclude_if=lambda value: value is None)
+    resistance: float | None = Field(default=None, exclude_if=lambda value: value is None)
+    entry_zone: tuple[int, int] | None = Field(default=None, exclude_if=lambda value: value is None)
+    breakout_volume_ratio: float | None = Field(default=None, exclude_if=lambda value: value is None)
     entry: int | None = None
     stop: int | None = None
     target: int | None = None
@@ -76,7 +78,7 @@ class Card(Record):
 
 
 class View(Record):
-    version: Literal["investor.id.v1", "investor.id.v2"] = "investor.id.v1"
+    version: Literal["investor.id.v1"] = "investor.id.v1"
     ticker: str | None
     session: date | None
     notice: str | None = None
@@ -87,6 +89,11 @@ class View(Record):
     developing_risk_warnings: tuple[Card, ...] = ()
     history: tuple[Card, ...] = ()
     scenarios: tuple[Card, ...] = ()
+
+
+class B3View(View):
+    version: Literal["investor.id.v2"] = "investor.id.v2"
+    early_watch: tuple[Card, ...] = ()
 
 
 def message(reasons):
@@ -105,7 +112,7 @@ def divergence_title(item: rsi.Signal) -> str:
     return f"{pattern} {direction} · RSI {item.rsi_period}"
 
 
-def present(result: Result, *, b3=False) -> View:
+def present(result: Result, *, b3=False, bullish_trend=None) -> View:
     groups = {}
     notice = message(result.reasons) or None
     if result.status == "NO_SIGNAL":
@@ -128,7 +135,7 @@ def present(result: Result, *, b3=False) -> View:
                         if isinstance(item, trade_planner.RefinedScenario) and item.market_trend else None)
             group = "scenarios"
         elif isinstance(item, stochastic.EarlyWatch):
-            group = "watch"
+            group = "early_watch" if b3 else "watch"
             card = Card(title="Early Watch", status="Pantau", detail="Garis K mendekati garis D dari bawah.",
                         trend=trend_text(item.trend), signal_date=item.session)
         else:
@@ -156,13 +163,18 @@ def present(result: Result, *, b3=False) -> View:
                 detail = "Masa berlaku pola sudah lewat." if item.state == "EXPIRED" else "Penutupan harga menembus batas pola."
             elif not bearish and item.trend in ("UNKNOWN", "COUNTERTREND"):
                 group = "watch"
-            elif b3 and isinstance(item, rsi.Signal) and item.kind == "HIDDEN_BULLISH" and item.trend != "TREND_FOLLOWING":
-                group = "watch"
-                detail = "Kelanjutan tren naik belum terdukung."
             context = {"TREND_FOLLOWING": "Searah tren turun" if bearish else "Searah tren naik",
                        "COUNTERTREND": "Melawan tren naik" if bearish else "Melawan tren turun",
                        "NEUTRAL": "Tren netral", "UNKNOWN": "Tren belum dapat dinilai"}[item.trend]
-            card = Card(title=title, status=status, detail=detail, trend=trend_text(item.trend, bearish) if b3 else context,
+            visible_trend = item.trend
+            if b3 and isinstance(item, rsi.Signal) and item.kind == "HIDDEN_BULLISH" and item.state == "CONFIRMED":
+                if bullish_trend is not None:
+                    visible_trend = bullish_trend
+                if "TREND_FOLLOWING" != item.trend or "TREND_FOLLOWING" != visible_trend:
+                    group = "watch"
+                    detail = "Kelanjutan tren naik belum terdukung."
+            card = Card(title=title, status=status, detail=detail, trend=trend_text(visible_trend, bearish) if b3 else context,
                         signal_date=when, confirmation_date=item.detected_at if b3 and isinstance(item, rsi.Signal) else None)
         groups.setdefault(group, []).append(card)
-    return View(version="investor.id.v2" if b3 else "investor.id.v1", ticker=result.ticker, session=result.evaluation_session, notice=notice, **groups)
+    view_type = B3View if b3 else View
+    return view_type(ticker=result.ticker, session=result.evaluation_session, notice=notice, **groups)

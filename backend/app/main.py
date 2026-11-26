@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
+from .b3.http import create_router
 from .market_data.models import normalize
 from .market_data.provider import configured_provider, universe, UNIVERSE_REVISION, InvalidSnapshot, Unavailable
 from .versions import API_SCHEMA, ENGINE, ALGORITHM_CONFIG
@@ -63,6 +64,8 @@ def create_app(dist: Path = DIST) -> FastAPI:
             raise HTTPException(502, "Invalid provider data") from None
         return {"snapshot_id": snapshot.snapshot_id, "snapshot": snapshot,
                 "quality": snapshot.quality(datetime.now(timezone.utc), 55, timedelta(days=7))}
+
+    app.include_router(create_router())
 
     @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     async def frontend(path: str, request: Request):
