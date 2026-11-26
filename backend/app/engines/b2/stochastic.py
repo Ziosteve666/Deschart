@@ -40,11 +40,18 @@ class Signal(Record):
     reasons: tuple[str, ...]
 
 
-def _signals(snapshot: Snapshot, cfg: Settings) -> list[Signal]:
-    bars = snapshot.candles
-    final = len(bars) - 1 - (bars[-1].finality == "provisional")
-    if final + 1 < max(cfg.lookback + cfg.smooth_k + cfg.smooth_d - 1, cfg.liquidity_window + 1):
-        raise Gate("DATA_UNAVAILABLE", "insufficient_indicator_history")
+class EarlyWatch(Record):
+    kind: Literal["EARLY_WATCH"] = "EARLY_WATCH"
+    state: Literal["WATCH"] = "WATCH"
+    cross_date: None = None
+    session: date
+    k: float
+    d: float
+    trend: Trend
+
+
+def series(bars, cfg: Settings):
+    """The same slow K/D for the chart and screener."""
     raw_k = []
     for i, bar in enumerate(bars):
         window = bars[max(0, i + 1 - cfg.lookback):i + 1]
@@ -52,7 +59,16 @@ def _signals(snapshot: Snapshot, cfg: Settings) -> list[Signal]:
         raw_k.append(100 * (bar.close - low) / (high - low)
                      if len(window) == cfg.lookback and high > low else None)
     k = sma(raw_k, cfg.smooth_k)
-    d = sma(k, cfg.smooth_d)
+    return k, sma(k, cfg.smooth_d)
+
+
+def _signals(snapshot: Snapshot, cfg: Settings, early_watch: bool = False) -> list[Signal | EarlyWatch]:
+    bars = snapshot.candles
+    final = len(bars) - 1 - (bars[-1].finality == "provisional")
+    required = max(cfg.min_final_bars, cfg.liquidity_window + 1, cfg.lookback + cfg.smooth_k + cfg.smooth_d - 1)
+    if final + 1 < max(cfg.lookback + cfg.smooth_k + cfg.smooth_d - 1, cfg.liquidity_window + 1):
+        raise Gate("DATA_UNAVAILABLE", "insufficient_indicator_history")
+    k, d = series(bars, cfg)
     strength = adx(bars, cfg.adx_period)
     if None in (d[final-1], d[final]):
         raise Gate("DATA_UNAVAILABLE", "undefined_stochastic")
@@ -61,7 +77,6 @@ def _signals(snapshot: Snapshot, cfg: Settings) -> list[Signal]:
     # Age is measured in observed trading sessions, including a provisional tail.
     latest = len(bars) - 1
     for i in range(latest - 1, latest + 1):
-        required = max(cfg.min_final_bars, cfg.liquidity_window + 1, cfg.lookback + cfg.smooth_k + cfg.smooth_d - 1)
         if i + 1 < required or None in (k[i], d[i], k[i-1], d[i-1]):
             continue
         change = bars[i].close - bars[i-1].close
@@ -87,8 +102,17 @@ def _signals(snapshot: Snapshot, cfg: Settings) -> list[Signal]:
         ))
     if rejected_liquidity and not signals:
         raise Gate("BLOCKED", "insufficient_cross_session_liquidity")
+    if (early_watch and not signals and final == latest and final + 1 >= required
+            and None not in (k[final-1], k[final], d[final])
+            and 0 <= d[final] - k[final] <= 3
+            and k[final-1] < k[final] < cfg.golden_below):
+        signals.append(EarlyWatch(session=bars[final].date, k=k[final], d=d[final],
+                                  trend=trend(bars, True, strength[final], cfg.min_adx)))
     return signals
 
 
-def analyze(snapshot: Raw, now: datetime, config: Settings = Settings()) -> Result[Signal]:
+def analyze(snapshot: Raw, now: datetime, config: Settings = Settings(), *, early_watch: bool = False):
+    if early_watch:
+        return evaluate(snapshot, now, config, "stochastic.b3.1", Signal | EarlyWatch,
+                        lambda s: _signals(s, config, True))
     return evaluate(snapshot, now, config, VERSION, Signal, lambda s: _signals(s, config))

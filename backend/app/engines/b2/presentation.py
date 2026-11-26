@@ -43,6 +43,7 @@ MESSAGES = {
     "invalid_atr": "Rentang pergerakan harga belum dapat dihitung.",
     "missing_confirmed_base": "Level harga acuan belum terkonfirmasi.",
     "missing_confirmed_target": "Resistance untuk target belum terkonfirmasi.",
+    "stop_already_breached": "Harga sudah menyentuh atau melewati Stop Loss.",
     "stop_outside_policy": "Jarak Stop Loss melampaui batas risiko.",
     "target_already_reached": "Harga sudah mencapai atau melewati target pertama.",
     "net_reward_below_veto": "Potensi hasil setelah biaya terlalu kecil dibanding risikonya.",
@@ -61,6 +62,11 @@ class Card(Record):
     detail: str
     signal_date: date | None = None
     trend: str | None = None
+    confirmation_date: date | None = None
+    support: float | None = None
+    resistance: float | None = None
+    entry_zone: tuple[int, int] | None = None
+    breakout_volume_ratio: float | None = None
     entry: int | None = None
     stop: int | None = None
     target: int | None = None
@@ -70,7 +76,7 @@ class Card(Record):
 
 
 class View(Record):
-    version: Literal["investor.id.v1"] = "investor.id.v1"
+    version: Literal["investor.id.v1", "investor.id.v2"] = "investor.id.v1"
     ticker: str | None
     session: date | None
     notice: str | None = None
@@ -87,7 +93,19 @@ def message(reasons):
     return " ".join(MESSAGES.get(r, "Data perlu diperiksa kembali.") for r in reasons)
 
 
-def present(result: Result) -> View:
+def trend_text(trend, bearish=False):
+    return {"TREND_FOLLOWING": "Tren turun" if bearish else "Tren naik",
+            "COUNTERTREND": "Tren naik" if bearish else "Tren turun",
+            "NEUTRAL": "Tren netral", "UNKNOWN": "Tren belum dapat dinilai"}[trend]
+
+
+def divergence_title(item: rsi.Signal) -> str:
+    direction = "bearish" if item.kind.endswith("BEARISH") else "bullish"
+    pattern = "Hidden Divergence" if item.kind.startswith("HIDDEN") else "Divergence"
+    return f"{pattern} {direction} · RSI {item.rsi_period}"
+
+
+def present(result: Result, *, b3=False) -> View:
     groups = {}
     notice = message(result.reasons) or None
     if result.status == "NO_SIGNAL":
@@ -100,8 +118,19 @@ def present(result: Result) -> View:
                 status = "Likuiditas belum memadai"
             card = Card(title=item.kind, status=status, detail=message(item.reasons), signal_date=item.session,
                         entry=item.entry, stop=item.stop, target=item.target, target2=item.target2,
-                        gross_rr=item.gross_rr, net_rr=item.net_rr)
+                        gross_rr=item.gross_rr, net_rr=item.net_rr,
+                        support=item.base.price if b3 and item.kind == "BOW" and item.base else None,
+                        resistance=(item.base.price if item.kind == "BOB" else item.target_level.price)
+                        if b3 and (item.base if item.kind == "BOB" else item.target_level) else None,
+                        entry_zone=item.entry_zone if isinstance(item, trade_planner.RefinedScenario) else None,
+                        breakout_volume_ratio=item.breakout_volume_ratio if isinstance(item, trade_planner.RefinedScenario) else None,
+                        trend=trend_text(item.market_trend)
+                        if isinstance(item, trade_planner.RefinedScenario) and item.market_trend else None)
             group = "scenarios"
+        elif isinstance(item, stochastic.EarlyWatch):
+            group = "watch"
+            card = Card(title="Early Watch", status="Pantau", detail="Garis K mendekati garis D dari bawah.",
+                        trend=trend_text(item.trend), signal_date=item.session)
         else:
             if isinstance(item, stochastic.Signal):
                 bearish = item.kind == "DEATH_CROSS"
@@ -110,9 +139,7 @@ def present(result: Result) -> View:
                 when = item.cross_date
             elif isinstance(item, rsi.Signal):
                 bearish = item.kind.endswith("BEARISH")
-                direction = "bearish" if bearish else "bullish"
-                pattern = "Hidden Divergence" if item.kind.startswith("HIDDEN") else "Divergence"
-                title = f"{pattern} {direction} · RSI {item.rsi_period}"
+                title = divergence_title(item)
                 detail = "Waspadai potensi pelemahan harga." if bearish else "Pola harga dan RSI mengarah ke penguatan."
                 when = item.detected_at or item.state_date
             else:
@@ -129,9 +156,13 @@ def present(result: Result) -> View:
                 detail = "Masa berlaku pola sudah lewat." if item.state == "EXPIRED" else "Penutupan harga menembus batas pola."
             elif not bearish and item.trend in ("UNKNOWN", "COUNTERTREND"):
                 group = "watch"
+            elif b3 and isinstance(item, rsi.Signal) and item.kind == "HIDDEN_BULLISH" and item.trend != "TREND_FOLLOWING":
+                group = "watch"
+                detail = "Kelanjutan tren naik belum terdukung."
             context = {"TREND_FOLLOWING": "Searah tren turun" if bearish else "Searah tren naik",
                        "COUNTERTREND": "Melawan tren naik" if bearish else "Melawan tren turun",
                        "NEUTRAL": "Tren netral", "UNKNOWN": "Tren belum dapat dinilai"}[item.trend]
-            card = Card(title=title, status=status, detail=detail, trend=context, signal_date=when)
+            card = Card(title=title, status=status, detail=detail, trend=trend_text(item.trend, bearish) if b3 else context,
+                        signal_date=when, confirmation_date=item.detected_at if b3 and isinstance(item, rsi.Signal) else None)
         groups.setdefault(group, []).append(card)
-    return View(ticker=result.ticker, session=result.evaluation_session, notice=notice, **groups)
+    return View(version="investor.id.v2" if b3 else "investor.id.v1", ticker=result.ticker, session=result.evaluation_session, notice=notice, **groups)

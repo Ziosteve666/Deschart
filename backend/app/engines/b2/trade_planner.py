@@ -2,6 +2,7 @@
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 from math import isfinite
+from statistics import median
 from typing import Literal, Self
 
 from pydantic import AwareDatetime, Field, ValidationError, field_validator, model_validator
@@ -9,7 +10,7 @@ from pydantic import AwareDatetime, Field, ValidationError, field_validator, mod
 from app.engines.calendar import calendar_is_covered, is_trading_day
 from app.market_data.models import Candle, JAKARTA, Record, Snapshot, normalize
 from .common import Gate, Policy, Raw, Result, evaluate
-from .indicators import atr, pivot
+from .indicators import adx, atr, pivot, trend
 
 VERSION = "trade-planner.b2.2"
 Kind = Literal["BOW", "BOB"]
@@ -72,6 +73,12 @@ class Scenario(Record):
     net_rr: float | None = None
 
 
+class RefinedScenario(Scenario):
+    entry_zone: tuple[int, int] | None = None
+    breakout_volume_ratio: float | None = None
+    market_trend: str | None = None
+
+
 def tick_size(previous_price: int) -> int:
     for upper, step in [(200, 1), (500, 2), (2000, 5), (5000, 10)]:
         if previous_price < upper:
@@ -99,7 +106,9 @@ def _levels(bars: tuple[Candle, ...], cfg: Settings, low: bool) -> list[Level]:
     return sorted(levels, key=lambda v: (v.price, v.pivot_date))
 
 
-def _scenario(kind: Kind, bars, supports, resistances, volatility, session, tick, cfg) -> Scenario:
+def _scenario(kind: Kind, bars, supports, resistances, volatility, session, tick, cfg,
+              b3=False) -> Scenario:
+    scenario_type = RefinedScenario if b3 else Scenario
     meta = dict(kind=kind, session=session, tick=tick, atr14=volatility)
     close = bars[-1].close
     if kind == "BOW":
@@ -109,7 +118,7 @@ def _scenario(kind: Kind, bars, supports, resistances, volatility, session, tick
         # Nearest resistance from the pre-breakout close; do not chase old breaks.
         base = next((r for r in resistances if r.price >= bars[-2].close), None)
     if base is None:
-        return Scenario(**meta, status="WAITING", reasons=("missing_confirmed_base",))
+        return scenario_type(**meta, status="WAITING", reasons=("missing_confirmed_base",))
     trigger = on_grid(base.price, tick, up=False) + tick
     if kind == "BOW":
         entry = trigger
@@ -117,18 +126,29 @@ def _scenario(kind: Kind, bars, supports, resistances, volatility, session, tick
     else:
         entry = max(trigger, on_grid(close, tick, up=True))
         in_zone = close >= trigger
+    if b3:
+        zone_floor = on_grid(base.price, tick, up=True) if kind == "BOW" else trigger
+        if kind == "BOW" and in_zone:
+            entry = min(entry, on_grid(close, tick, up=True))
+        prior_volume = median(bar.volume for bar in bars[-21:-1])
+        meta.update(entry_zone=(zone_floor, trigger),
+                    breakout_volume_ratio=bars[-1].volume / prior_volume
+                    if kind == "BOB" and in_zone and prior_volume > 0 else None,
+                    market_trend=trend(bars, True, adx(bars, 14)[-1], 20))
     stop = on_grid(base.price - max(cfg.stop_ticks * tick, cfg.stop_atr * volatility), tick, up=False)
     meta.update(base=base, entry=entry, stop=stop)
     if stop <= 0 or stop >= entry or (entry - stop) / entry > cfg.max_stop_fraction:
-        return Scenario(**meta, status="BLOCKED", reasons=("stop_outside_policy",))
+        return scenario_type(**meta, status="BLOCKED", reasons=("stop_outside_policy",))
+    if b3 and close <= stop:
+        return scenario_type(**meta, status="BLOCKED", reasons=("stop_already_breached",))
     # Evaluate the first hurdle, including one already overtaken at the latest close.
     target_level = next((r for r in resistances if r.price > base.price), None)
     if target_level is None:
-        return Scenario(**meta, status="WAITING", reasons=("missing_confirmed_target",))
+        return scenario_type(**meta, status="WAITING", reasons=("missing_confirmed_target",))
     target = on_grid(target_level.price, tick, up=False)
     meta.update(target_level=target_level, target=target)
     if target <= max(entry, close):
-        return Scenario(**meta, status="BLOCKED", reasons=("target_already_reached",))
+        return scenario_type(**meta, status="BLOCKED", reasons=("target_already_reached",))
     second = next((r for r in resistances if on_grid(r.price, tick, up=False) > target), None)
     if second is not None:
         meta.update(target2=on_grid(second.price, tick, up=False), target2_level=second)
@@ -137,16 +157,16 @@ def _scenario(kind: Kind, bars, supports, resistances, volatility, session, tick
     rr = (Decimal(target) * sell_factor - debit) / (debit - Decimal(stop) * sell_factor)
     meta.update(gross_rr=(target-entry)/(entry-stop), net_rr=float(rr))
     if rr < Decimal(str(cfg.block_below_rr)):
-        return Scenario(**meta, status="BLOCKED", reasons=("net_reward_below_veto",))
+        return scenario_type(**meta, status="BLOCKED", reasons=("net_reward_below_veto",))
     if rr < Decimal(str(cfg.eligible_rr)):
-        return Scenario(**meta, status="WAITING", reasons=("insufficient_net_reward",))
+        return scenario_type(**meta, status="WAITING", reasons=("insufficient_net_reward",))
     if not in_zone:
         reason = "await_pullback" if kind == "BOW" else "await_breakout"
-        return Scenario(**meta, status="WAITING", reasons=(reason,))
-    return Scenario(**meta, status="SETUP_VALID", reasons=("conditional_entry",))
+        return scenario_type(**meta, status="WAITING", reasons=(reason,))
+    return scenario_type(**meta, status="SETUP_VALID", reasons=("conditional_entry",))
 
 
-def _scenarios(snapshot: Snapshot, now: datetime, cfg: Settings, reference: SessionReference | dict | None) -> list[Scenario]:
+def _scenarios(snapshot: Snapshot, now: datetime, cfg: Settings, reference: SessionReference | dict | None, b3=False) -> list[Scenario]:
     if snapshot.adjustment != "raw":
         raise Gate("DATA_UNAVAILABLE", "raw_execution_prices_required")
     bars = snapshot.candles if snapshot.candles[-1].finality == "final" else snapshot.candles[:-1]
@@ -186,7 +206,7 @@ def _scenarios(snapshot: Snapshot, now: datetime, cfg: Settings, reference: Sess
     resistances = _levels(bars, cfg, False)
     scenarios = []
     for kind in ("BOW", "BOB"):
-        scenario = _scenario(kind, bars, supports, resistances, volatility, session, tick, cfg)
+        scenario = _scenario(kind, bars, supports, resistances, volatility, session, tick, cfg, b3)
         if snapshot.candles[-1].finality == "provisional" and scenario.status == "SETUP_VALID":
             scenario = scenario.model_copy(update={"status": "WAITING", "reasons": ("session_in_progress",)})
         if reference is None and scenario.status == "SETUP_VALID":
@@ -196,8 +216,9 @@ def _scenarios(snapshot: Snapshot, now: datetime, cfg: Settings, reference: Sess
 
 
 def analyze(snapshot: Raw, now: datetime, reference: SessionReference | dict | None = None,
-            config: Settings = Settings()) -> Result[Scenario]:
-    result = evaluate(snapshot, now, config, VERSION, Scenario, lambda s: _scenarios(s, now, config, reference))
+            config: Settings = Settings(), *, b3=False) -> Result[Scenario]:
+    version, scenario_type = ("trade-planner.b3.1", RefinedScenario) if b3 else (VERSION, Scenario)
+    result = evaluate(snapshot, now, config, version, scenario_type, lambda s: _scenarios(s, now, config, reference, b3))
     if result.items:
         return result
     status = "BLOCKED" if result.status == "BLOCKED" else "DATA_UNAVAILABLE"
