@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Bookmark, Search, X } from 'lucide-react';
 import { DemoBadge } from '../../components/glass/GlassPrimitives';
 import { useWatchlist } from '../../context/WatchlistContext';
@@ -116,6 +116,9 @@ export function HomePage() {
         <h1 className="text-2xl font-bold tracking-tight text-[#223042] sm:text-4xl [text-wrap:balance]">
           Cari saham BEI untuk dianalisis
         </h1>
+        {b4Enabled && <Link to="/screener" className="mt-3 inline-block text-sm font-semibold text-[#355674] underline">
+          Buka Screener
+        </Link>}
 
         <div ref={containerRef} className="relative mt-6 text-left">
           <div className="glass-panel-strong flex items-center gap-3 rounded-2xl px-4 py-3 sm:px-5 sm:py-3.5 focus-within:ring-2 focus-within:ring-[#4A7296]/40">

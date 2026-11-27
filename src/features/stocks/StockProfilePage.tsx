@@ -59,13 +59,20 @@ function analysisPlan(data: StockAnalysis): StockTradePlanBundle {
 export function StockProfilePage() {
   const { ticker: rawTicker } = useParams<{ ticker: string }>();
   const ticker = (rawTicker ?? '').toUpperCase();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const analysisId = params.get('analisis');
 
   const { preferences } = usePreferences();
   const { isInWatchlist, toggleTicker } = useWatchlist();
 
-  const [activeTab, setActiveTab] = useState<ProfileTab>('chart');
+  const requestedTab = params.get('tab');
+  const activeTab: ProfileTab = requestedTab === 'planner' || requestedTab === 'signals' || requestedTab === 'notes'
+    ? requestedTab : 'chart';
+  function selectTab(tab: ProfileTab) {
+    const next = new URLSearchParams(params);
+    next.set('tab', tab);
+    setParams(next, { replace: true });
+  }
   const [loading, setLoading] = useState(true);
   const [sourceError, setSourceError] = useState('');
   const [analysis, setAnalysis] = useState<StockAnalysis | null>(null);
@@ -203,6 +210,9 @@ export function StockProfilePage() {
             </p>
             {analysis ? <div className="flex flex-wrap gap-2 text-xs text-[#617287]">
               <span>Sesi {formatSession(analysis.provenance.session)}</span>
+              {analysis.provenance.adjustment && !['raw', 'unknown'].includes(analysis.provenance.adjustment) &&
+                <span>· Harga historis tersesuaikan</span>}
+              <span>· Terbit {formatWib(analysis.provenance.published_at)}</span>
               <span>· Data diterima {formatWib(analysis.provenance.acquired_at)}</span>
               {last?.traded_value_idr != null && <span>· Nilai transaksi {formatTurnoverCompact(last.traded_value_idr)}</span>}
             </div> : stock && <div className="flex flex-wrap items-center gap-2 text-xs text-[#617287]">
@@ -270,7 +280,8 @@ export function StockProfilePage() {
             <button
               key={t.id}
               type="button"
-              onClick={() => setActiveTab(t.id)}
+              onClick={() => selectTab(t.id)}
+              aria-pressed={activeTab === t.id}
               className={cn(
                 'rounded-xl px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0',
                 activeTab === t.id

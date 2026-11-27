@@ -44,7 +44,9 @@ export function ScreenerPage() {
 
   const selectTab = (tab: ScreenerTabKey) => {
     setActiveTab(tab);
-    setSearchParams({ tab }, { replace: true });
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', tab);
+    setSearchParams(next, { replace: true });
   };
 
   return (

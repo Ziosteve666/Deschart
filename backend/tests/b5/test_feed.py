@@ -167,3 +167,75 @@ def test_licensed_catch_up_persists_only_final_and_resumes(tmp_path, feed, monke
     assert archive["provenance"]["evaluation_session"] == str(target)
     assert archive["provenance"]["evaluated_at"] == now.isoformat()
     assert coordinator.enqueue("eod", target)["attempt"] == 2
+
+
+def test_configured_scan_scope_is_explicit_and_keeps_the_full_lookup(feed):
+    import json
+
+    from app.b3.jobs import Coordinator
+    from app.b3.store import JobConflict
+
+    path, _, universe = feed
+    universe["symbols"] = ["AAAB", "AAAC", "TEST"]
+    universe["feed"]["scan_symbols"] = ["TEST", "AAAC"]
+    (path / "universe.json").write_text(json.dumps(universe))
+    provider = configured_provider()
+    assert provider.universe.symbols == ("AAAB", "AAAC", "TEST")
+    assert provider.universe.scan_symbols == ("TEST", "AAAC")
+    store = type("Store", (), {"enqueue": lambda self, *args, **kwargs: args[4]})()
+    with pytest.raises(JobConflict, match="scan_capacity"):
+        Coordinator(provider, store, 1).enqueue("manual", date(2026, 11, 26))
+    assert Coordinator(provider, store, 2).enqueue("manual", date(2026, 11, 26)) == ("TEST", "AAAC")
+
+
+def test_manifest_read_does_not_wait_for_provider_network(feed, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    monkeypatch.delenv("DESCHART_B3_DATA_DIR")
+    monkeypatch.setenv("DESCHART_B3_FEED_URL", "https://feed.example.test")
+    monkeypatch.setenv("DESCHART_B3_FEED_TOKEN", "mock-token")
+    provider = configured_provider()
+    requested, release = Event(), Event()
+
+    def slow_request(*args):
+        requested.set()
+        release.wait(5)
+        raise ProviderFailure("provider_unavailable")
+
+    monkeypatch.setattr(provider, "_download", slow_request)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        history = pool.submit(provider.history, "TEST")
+        try:
+            assert requested.wait(2)
+            status = pool.submit(lambda: provider.universe.revision)
+            assert status.result(timeout=1) == "u1"
+        finally:
+            release.set()
+        with pytest.raises(ProviderFailure, match="provider_unavailable"):
+            history.result(timeout=2)
+
+
+def test_session_suspension_requires_matching_date_and_provenance(feed):
+    import json
+
+    path, _, _ = feed
+    day = date(2026, 11, 26)
+    directory = path / "sessions" / day.isoformat()
+    directory.mkdir(parents=True)
+    entry = directory / "TEST.json"
+    entry.write_text('{"status":"suspended"}')
+    with pytest.raises(ProviderFailure, match="invalid_snapshot"):
+        configured_provider().history("TEST", session=day)
+    certified_notice = {
+        "status": "suspended", "ticker": "TEST", "session": "2026-11-26",
+        "dataset": "contract-test", "universe_revision": "u1", "calendar_revision": "cal1",
+        "published_at": "2026-11-26T17:00:00+07:00",
+    }
+    entry.write_text(json.dumps(certified_notice))
+    with pytest.raises(ProviderFailure, match="^suspended$"):
+        configured_provider().history("TEST", session=day)
+    certified_notice["session"] = "2026-11-25"
+    entry.write_text(json.dumps(certified_notice))
+    with pytest.raises(ProviderFailure, match="invalid_snapshot"):
+        configured_provider().history("TEST", session=day)

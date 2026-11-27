@@ -6,7 +6,7 @@ import {
   GlassPanel,
   RiskDisclaimerBox,
 } from '../../components/glass/GlassPrimitives';
-import { b3, type DataMode } from '../../services/b3';
+import { b3, formatSession, stockPath, type DataMode, type WatchlistSnapshot } from '../../services/b3';
 import { b4Enabled } from '../../services/b4/client';
 import { useScan } from '../../context/ScanContext';
 import { useWatchlist } from '../../context/WatchlistContext';
@@ -36,6 +36,31 @@ export function WatchlistPage() {
 
   const [feedSymbols, setFeedSymbols] = useState<{ mode: DataMode; symbols: string[] } | null>(null);
   const [lookupStatus, setLookupStatus] = useState('');
+
+  const [snapshot, setSnapshot] = useState<WatchlistSnapshot | null>(null);
+  const [snapshotState, setSnapshotState] = useState<'idle' | 'loading' | 'error'>('idle');
+  const [snapshotRefresh, setSnapshotRefresh] = useState(0);
+  const symbols = entries.map((entry) => entry.ticker).sort().join(',');
+
+  useEffect(() => {
+    if (!b4Enabled || !symbols) {
+      setSnapshot(null);
+      return;
+    }
+    const controller = new AbortController();
+    setSnapshotState('loading');
+    setSnapshot(null);
+    b3.watchlist(symbols, controller.signal).then((data) => {
+      if (controller.signal.aborted) return;
+      setSnapshot(data);
+      setSnapshotState('idle');
+    }).catch(() => {
+      if (!controller.signal.aborted) setSnapshotState('error');
+    });
+    return () => controller.abort();
+  }, [symbols, snapshotRefresh]);
+
+  const snapshotRows = new Map(snapshot?.rows.map((row) => [row.ticker, row]));
 
   useEffect(() => {
     if (!b4Enabled || !quickAddOpen) return;
@@ -121,10 +146,10 @@ export function WatchlistPage() {
               Watchlist
             </h1>
             {!b4Enabled && <DemoBadge label="DATA DEMO · LOKAL" />}
-            {feedSymbols?.mode === 'fixture' && <DemoBadge label="DATA UJI SINTETIS" />}
+            {(feedSymbols?.mode === 'fixture' || snapshot?.mode === 'fixture') && <DemoBadge label="DATA UJI SINTETIS" />}
           </div>
           <p className="mt-1 text-sm text-[#617287]">
-            {b4Enabled ? 'Daftar pantauan saham tersimpan di akun. Buka profil untuk melihat harga dan analisis.'
+            {b4Enabled ? 'Daftar pantauan tersimpan di akun. Ringkasan mengikuti hasil pemindaian yang tersedia.'
               : 'Daftar pantauan saham tersimpan di browser ini beserta ringkasan sinyal teknikal dan agenda corporate action.'}
           </p>
         </div>
@@ -223,6 +248,16 @@ export function WatchlistPage() {
         </GlassPanel>
       )}
 
+      {b4Enabled && symbols && snapshotState === 'loading' &&
+        <p role="status" className="text-sm text-[#617287]">Memuat ringkasan pemindaian…</p>}
+      {b4Enabled && symbols && snapshotState === 'error' && <div className="text-sm text-[#9B3B45]">
+        <span role="alert">Ringkasan pemindaian belum dapat dimuat.</span>{' '}
+        <button type="button" className="underline" onClick={() => setSnapshotRefresh((value) => value + 1)}>Muat ulang</button>
+      </div>}
+      {snapshot?.session && <p className="text-sm text-[#617287]">
+        {snapshot.current ? 'Sesi pemindaian' : 'Ringkasan dari sesi sebelumnya'} {formatSession(snapshot.session)}
+      </p>}
+
       {storageLoading && entries.length === 0 ? (
         <p role="status" className="text-sm text-[#617287]">Memuat Watchlist...</p>
       ) : entries.length === 0 ? (
@@ -256,12 +291,24 @@ export function WatchlistPage() {
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {enrichedItems.map(({ entry, stock, stoch, rsi, corpEvent }) => {
             if (!stock) {
+              const row = snapshotRows.get(entry.ticker);
+              const priceChange = row?.close != null && row.previous_close ? (row.close / row.previous_close - 1) * 100 : null;
               return (
                 <GlassPanel key={entry.ticker} crisp className="p-4 flex items-center justify-between">
                   <div>
-                    {b4Enabled ? <Link to={`/stocks/${entry.ticker}`} className="font-mono text-base font-bold text-[#223042] underline">
-                      {entry.ticker}
-                    </Link> : <>
+                    {b4Enabled ? <>
+                      <Link to={stockPath(entry.ticker, row?.analysis_id)} className="font-mono text-base font-bold text-[#223042] underline">
+                        {entry.ticker}
+                      </Link>
+                      {row?.close != null ? <p className="text-sm tabular-nums text-[#355674]">
+                        {formatIdr(row.close)}{priceChange !== null && ` · ${formatPctSigned(priceChange)}`}
+                      </p> : <p className="text-xs text-[#617287]">Harga dari pemindaian belum tersedia.</p>}
+                      {(row?.stochastic || row?.rsi) && <p className="text-xs text-[#355674]">
+                        {[row.stochastic, row.rsi].filter(Boolean).join(' · ')}
+                      </p>}
+                      <Link className="mt-1 inline-block text-xs font-semibold text-[#355674] underline"
+                        to={stockPath(entry.ticker, row?.analysis_id, 'planner')}>Trade Planner</Link>
+                    </> : <>
                     <p className="font-mono text-base font-bold text-[#223042]">
                       {entry.ticker}
                     </p>
@@ -272,6 +319,7 @@ export function WatchlistPage() {
                   <button
                     type="button"
                     onClick={() => removeTicker(entry.ticker)}
+                    aria-label={`Hapus ${entry.ticker} dari Watchlist`}
                     className="inline-flex items-center gap-1 rounded-lg border border-[#C85D68]/35 px-3 py-1.5 text-xs font-semibold text-[#9B3B45]"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />

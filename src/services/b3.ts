@@ -48,6 +48,8 @@ export interface Provenance {
   evaluated_at: string;
   session: string;
   finality: 'final' | 'provisional' | 'unknown';
+  evaluation_session?: string;
+  adjustment?: 'unknown' | 'raw' | 'split' | 'total_return';
 }
 
 export interface ScanOutcome {
@@ -71,6 +73,8 @@ export interface Job {
   status: 'queued' | 'running' | 'complete' | 'partial' | 'failed' | 'incomplete';
   label: string;
   attempt: number;
+  processed: number;
+  retry_at: string | null;
   rsi_period?: number | null;
   rsi_owner_revision?: number | null;
   limit: number;
@@ -98,7 +102,9 @@ export interface MarketStatus {
   unavailable: string[];
   gaps: string[];
   scan_limit: number;
+  scan_count: number;
   scan_available: boolean;
+  scan_notice?: string | null;
   expected_session: string | null;
   fixture_tickers: string[];
 }
@@ -107,10 +113,51 @@ export interface EodStatus {
   enabled: boolean;
   expected_session: string | null;
   missed_sessions: string[];
+  incomplete_sessions?: string[];
   last_completed_session: string | null;
   last_successful_update: string | null;
   history: Array<Pick<Job, 'id' | 'session' | 'label' | 'attempt'>>;
 }
+
+export type ScanArchive = Pick<Job, 'id' | 'kind' | 'session' | 'label' | 'rsi_period' | 'published_at'>;
+
+export interface WatchlistSnapshot {
+  mode: DataMode;
+  current: boolean;
+  session: string | null;
+  rows: Array<{
+    ticker: string;
+    analysis_id: string | null;
+    close: number | null;
+    previous_close: number | null;
+    stochastic: string | null;
+    rsi: string | null;
+  }>;
+}
+
+export interface CorporateEvent {
+  id: string;
+  ticker: string;
+  kind: 'split' | 'reverse_split' | 'dividend' | 'rights_issue' | 'symbol_change' | 'suspension' | 'other';
+  status: 'confirmed' | 'cancelled';
+  announced_at: string;
+  effective_date: string;
+  source_ref: string;
+  cash_idr_per_share: string | null;
+  ratio_from: number | null;
+  ratio_to: number | null;
+  new_ticker: string | null;
+}
+
+export type CorporateFeed = { status: 'unavailable' } | {
+  status: 'available';
+  source: string;
+  revision: string;
+  published_at: string;
+  stale: boolean;
+  events: CorporateEvent[];
+  next_offset: number | null;
+};
 
 export interface ChartCandle extends OhlcvCandle {
   date: string;
@@ -135,9 +182,12 @@ export interface StockAnalysis {
   markers: Array<{ date: string; label: string }>;
 }
 
-export function stockPath(ticker: string, analysisId?: string | null) {
+export function stockPath(ticker: string, analysisId?: string | null, tab?: 'planner') {
   const address = `/stocks/${encodeURIComponent(ticker)}`;
-  return analysisId ? `${address}?analisis=${encodeURIComponent(analysisId)}` : address;
+  const params = new URLSearchParams();
+  if (analysisId) params.set('analisis', analysisId);
+  if (tab) params.set('tab', tab);
+  return params.size ? `${address}?${params}` : address;
 }
 
 export function isActive(job: Job | null) {
@@ -173,7 +223,18 @@ export const b3 = {
     `/tickers?query=${encodeURIComponent(query.trim().slice(0, 12))}`, { signal },
   ),
   status: (signal: AbortSignal) => request<MarketStatus>('/status', { signal }),
-  screener: (signal: AbortSignal) => request<ScreenerResult>('/screener', { signal }),
+  screener: (signal: AbortSignal, archive?: string | null) => request<ScreenerResult>(
+    archive ? `/screener?job_id=${encodeURIComponent(archive)}` : '/screener', { signal },
+  ),
+  history: (signal: AbortSignal) => request<ScanArchive[]>('/screener/history', { signal }),
+  watchlist: (symbols: string, signal: AbortSignal) => request<WatchlistSnapshot>(
+    `/watchlist?symbols=${encodeURIComponent(symbols)}`, { signal },
+  ),
+  corporateActions: (offset: number, signal: AbortSignal, revision?: string) => {
+    const query = new URLSearchParams({ offset: String(offset) });
+    if (revision) query.set('revision', revision);
+    return request<CorporateFeed>(`/corporate-actions?${query}`, { signal });
+  },
   latest: (signal: AbortSignal) => request<Job | null>('/scans/latest', { signal }),
   job: (id: string, signal: AbortSignal) => request<Job>(`/scans/${id}`, { signal }),
   eod: (signal: AbortSignal) => request<EodStatus>('/eod', { signal }),

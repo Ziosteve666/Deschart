@@ -5,9 +5,10 @@ from collections import deque
 from datetime import date, datetime, time, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
+from hashlib import sha256
 from math import ceil, sin
 from pathlib import Path
-from threading import RLock
+from threading import Lock
 from time import monotonic, sleep
 from typing import Literal, Protocol, Self
 from urllib.error import HTTPError, URLError
@@ -16,7 +17,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from pydantic import AwareDatetime, Field, model_validator
 
-from app.b5.feed import CorporateActions, FeedAudit, FeedContract
+from app.b5.feed import CorporateActions, FeedAudit, FeedContract, Suspension
 from app.engines.b2.common import MarketSnapshot
 from app.engines.b2.trade_planner import SessionReference
 from app.engines.calendar import expected_last_candle_date, previous_trading_day
@@ -49,7 +50,23 @@ class Universe(Record):
             raise ValueError("Inconsistent source permission")
         if self.mode == "fixture" and self.feed is not None:
             raise ValueError("Fixture cannot declare licensed feed metadata")
+        scan_symbols = self.scan_symbols
+        if len(scan_symbols) != len(set(scan_symbols)) or not set(scan_symbols).issubset(symbols):
+            raise ValueError("Invalid configured scan universe")
         return self
+
+    @property
+    def scope(self) -> str:
+        if self.feed:
+            approval = sha256(self.feed.approval_ref.encode()).hexdigest()[:24]
+            return f"{self.mode}:{approval}:{self.feed.dataset}:{self.source}"
+        return f"{self.mode}:{self.source}"
+
+    @property
+    def scan_symbols(self) -> tuple[str, ...]:
+        if self.feed and self.feed.scan_symbols is not None:
+            return self.feed.scan_symbols
+        return (*self.symbols, *self.unavailable)
 
 
 class MarketData(Record):
@@ -71,6 +88,15 @@ class MarketData(Record):
             raise ValueError("Declared finality predates the session cutoff")
         return self
 
+    def matches(self, universe: Universe, symbol: str) -> bool:
+        if self.snapshot.ticker != symbol or self.snapshot.source != universe.source:
+            return False
+        feed = universe.feed
+        if feed is None:
+            return True
+        return bool(self.audit and self.audit.universe_revision == universe.revision
+                    and self.audit.dataset == feed.dataset and self.audit.calendar_revision == feed.calendar.revision)
+
     @property
     def snapshot_id(self) -> str:
         return self.snapshot.snapshot_id
@@ -79,7 +105,7 @@ class MarketData(Record):
 class Provider(Protocol):
     @property
     def universe(self) -> Universe: ...
-    def history(self, ticker: str) -> MarketData: ...
+    def history(self, ticker: str, *, session: date | None = None) -> MarketData: ...
     def corporate_actions(self) -> CorporateActions: ...
 
 
@@ -111,7 +137,8 @@ class OperatorProvider:
         self.token = token
         self.ttl = ttl
         self.approval = approval
-        self._lock = RLock()
+        self._lock = Lock()
+        self._manifest_lock = Lock()
         self._requests = deque()
         self._request_day = None
         self._daily_requests = 0
@@ -134,7 +161,10 @@ class OperatorProvider:
 
     @property
     def universe(self) -> Universe:
-        with self._lock:
+        return self._manifest_snapshot()[0]
+
+    def _manifest_snapshot(self) -> tuple[Universe, int]:
+        with self._manifest_lock:
             try:
                 mtime = self.manifest.stat().st_mtime_ns
                 if self._manifest is None or mtime != self._manifest_mtime:
@@ -149,8 +179,7 @@ class OperatorProvider:
                                           or set((*data.symbols, *data.unavailable)) & FIXTURE_SYMBOLS):
                         raise ValueError("Licensed dataset approval or isolation failed")
                     self._manifest, self._manifest_mtime = data, mtime
-                    self._cache.clear()
-                return self._manifest
+                return self._manifest, self._manifest_mtime
             except (OSError, ValueError) as exc:
                 raise ProviderFailure("universe_unavailable") from exc
 
@@ -207,8 +236,9 @@ class OperatorProvider:
             sleep(.25)
         raise AssertionError("Unreachable provider retry state")
 
-    def _load(self, resource, universe, parse):
-        cached = self._cache.get(resource)
+    def _load(self, resource, universe, revision, parse):
+        key = (revision, resource)
+        cached = self._cache.get(key)
         if cached and monotonic() < cached[0]:
             return cached[1]
         if monotonic() < self._backoff_until:
@@ -231,14 +261,14 @@ class OperatorProvider:
             raise ProviderFailure("invalid_snapshot") from exc
         except OSError as exc:
             raise ProviderFailure("provider_unavailable") from exc
-        if len(self._cache) >= 32 and resource not in self._cache:
+        if len(self._cache) >= 32 and key not in self._cache:
             self._cache.pop(next(iter(self._cache)))
-        self._cache[resource] = (monotonic() + self.ttl, data)
+        self._cache[key] = (monotonic() + self.ttl, data)
         return data
 
     @staticmethod
     def _verify(data: MarketData, universe: Universe, symbol: str, session: date | None) -> MarketData:
-        if data.snapshot.ticker != symbol or data.snapshot.source != universe.source:
+        if not data.matches(universe, symbol):
             raise ProviderFailure("invalid_snapshot")
         if universe.feed is None:
             return data
@@ -247,8 +277,7 @@ class OperatorProvider:
         calendar = contract.calendar
         tail = data.snapshot.candles[-1]
         local_publication = data.published_at.astimezone(JAKARTA)
-        if (audit is None or audit.dataset != contract.dataset or audit.universe_revision != universe.revision
-                or audit.calendar_revision != calendar.revision or data.snapshot.adjustment == "unknown"
+        if (data.snapshot.adjustment == "unknown"
                 or (data.snapshot.adjustment != "raw" and not audit.adjustment_method)
                 or any(not calendar.is_session(bar.date) for bar in data.snapshot.candles)
                 or (tail.finality == "final" and tail.date == local_publication.date()
@@ -259,10 +288,26 @@ class OperatorProvider:
             raise ProviderFailure("session_incomplete")
         return data
 
+    @staticmethod
+    def _suspended(payload: dict, universe: Universe, symbol: str, session: date | None) -> None:
+        if universe.feed:
+            notice = Suspension.model_validate(payload)
+            calendar = universe.feed.calendar
+            now = datetime.now(JAKARTA)
+            eligible = (session,) if session is not None else (calendar.expected(now), now.date())
+            if (notice.ticker != symbol or notice.session not in eligible or not calendar.is_session(notice.session)
+                    or notice.dataset != universe.feed.dataset or notice.universe_revision != universe.revision
+                    or notice.calendar_revision != calendar.revision or notice.published_at > now
+                    or notice.published_at.astimezone(JAKARTA).date() < notice.session):
+                raise ProviderFailure("invalid_snapshot")
+        elif payload != {"status": "suspended"}:
+            raise ProviderFailure("invalid_snapshot")
+        raise ProviderFailure("suspended")
+
     def history(self, ticker: str, *, session: date | None = None) -> MarketData:
         symbol = normalize(ticker)
         with self._lock:
-            universe = self.universe
+            universe, version = self._manifest_snapshot()
             if symbol in universe.unavailable:
                 raise ProviderFailure("coverage_unavailable")
             if symbol not in universe.symbols:
@@ -271,16 +316,17 @@ class OperatorProvider:
                 raise ProviderFailure("session_incomplete")
 
             def parse(raw):
-                if json.loads(raw) == {"status": "suspended"}:
-                    raise ProviderFailure("suspended")
-                return self._verify(MarketData.model_validate_json(raw), universe, symbol, session)
+                payload = json.loads(raw)
+                if isinstance(payload, dict) and payload.get("status") == "suspended":
+                    self._suspended(payload, universe, symbol, session)
+                return self._verify(MarketData.model_validate(payload), universe, symbol, session)
 
             resource = f"sessions/{session}/{symbol}.json" if session else f"{symbol}.json"
-            return self._load(resource, universe, parse)
+            return self._load(resource, universe, version, parse)
 
     def corporate_actions(self) -> CorporateActions:
         with self._lock:
-            universe = self.universe
+            universe, version = self._manifest_snapshot()
             if universe.feed is None or not universe.feed.corporate_actions:
                 raise ProviderFailure("corporate_actions_unavailable")
 
@@ -293,7 +339,7 @@ class OperatorProvider:
                 return data
 
             try:
-                return self._load("corporate-actions.json", universe, parse)
+                return self._load("corporate-actions.json", universe, version, parse)
             except ProviderFailure as exc:
                 if str(exc) in ("provider_rate_limited", "provider_unavailable"):
                     raise
@@ -311,8 +357,10 @@ class FixtureProvider:
         raise ProviderFailure("corporate_actions_unavailable")
 
     @lru_cache(maxsize=4)
-    def history(self, ticker: str) -> MarketData:
+    def history(self, ticker: str, *, session: date | None = None) -> MarketData:
         symbol = normalize(ticker)
+        if session is not None and session != self.clock.date():
+            raise ProviderFailure("session_incomplete")
         if symbol == "UATE":
             raise ProviderFailure("coverage_unavailable")
         if symbol not in self.universe.symbols:

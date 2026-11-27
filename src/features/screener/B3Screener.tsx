@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { DemoBadge, GlassPanel } from '../../components/glass/GlassPrimitives';
 import {
   b3, formatSession, formatWib, isActive, signalGroups, stockPath,
-  type EodStatus, type Job, type MarketStatus, type ScreenerResult, type SignalGroup,
+  type EodStatus, type Job, type MarketStatus, type ScanArchive, type ScreenerResult, type SignalGroup,
 } from '../../services/b3';
 import { b4Enabled } from '../../services/b4/client';
 import { SignalCard } from './B3Results';
@@ -13,6 +13,10 @@ const button = 'rounded-xl bg-[#4A7296] px-4 py-2 text-sm font-semibold text-whi
 const initialFilters = { search: '', group: 'all' as SignalGroup | 'all', sort: 'date' };
 
 export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
+  const [params, setParams] = useSearchParams();
+  const archiveId = b4Enabled ? params.get('pemindaian') : null;
+  const [archives, setArchives] = useState<ScanArchive[]>([]);
+  const [retryReady, setRetryReady] = useState(true);
   const [market, setMarket] = useState<MarketStatus | null>(null);
   const [results, setResults] = useState<ScreenerResult | null>(null);
   const [job, setJob] = useState<Job | null>(null);
@@ -32,6 +36,9 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
   useEffect(() => {
     const controller = new AbortController();
     let timer: number | undefined;
+    let pollInterval = 2500;
+    setLoading(true);
+    setResults(null);
     async function load(id?: string) {
       try {
         const { signal } = controller;
@@ -39,13 +46,19 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
         if (signal.aborted) return;
         setJob(next);
         if (next && isActive(next)) {
-          timer = window.setTimeout(() => void load(next.id), 2000);
+          timer = window.setTimeout(() => void load(next.id), pollInterval);
+          if (id) pollInterval = Math.min(10_000, pollInterval * 2);
           if (id) return;
         }
-        const [found, schedule] = await Promise.all([b3.screener(signal), b3.eod(signal)]);
+        const [found, schedule, history] = await Promise.all([
+          b3.screener(signal, archiveId),
+          b3.eod(signal),
+          b4Enabled ? b3.history(signal) : Promise.resolve([]),
+        ]);
         if (!signal.aborted) {
           setResults(found);
           setEod(schedule);
+          setArchives(history);
           setError('');
         }
       } catch (err) {
@@ -70,7 +83,16 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
     }
     void init();
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [refresh]);
+  }, [refresh, archiveId]);
+
+  useEffect(() => {
+    const delay = job?.retry_at ? Date.parse(job.retry_at) - Date.now() : 0;
+    setRetryReady(delay <= 0);
+    if (delay > 0) {
+      const timer = window.setTimeout(() => setRetryReady(true), delay);
+      return () => window.clearTimeout(timer);
+    }
+  }, [job?.retry_at]);
 
   async function submit(retry?: string) {
     if (submitting || (!b4Enabled && !code)) return;
@@ -87,11 +109,11 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
     }
   }
 
-  const processed = job ? Object.values(job.counts).reduce((sum, count) => sum + count, 0) : 0;
+  const processed = job?.processed ?? 0;
   const tickerQuery = search.trim().toUpperCase().replace(/\.JK$/, '');
   const rows = (results?.rows ?? []).filter((row) => row.ticker.includes(tickerQuery));
   const availableGroups = (Object.keys(signalGroups) as SignalGroup[])
-    .filter((key) => tab === 'rsi' ? key !== 'early_watch' : key !== 'history');
+    .filter((key) => tab !== 'rsi' || key !== 'early_watch');
   const groups = availableGroups.filter((key) => group === 'all' || group === key);
   const cards = groups.map((key) => ({
     key,
@@ -107,8 +129,9 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
         <GlassPanel className="space-y-2 p-4 text-sm text-[#355674]">
           <div className="flex flex-wrap items-center gap-2">
             {market.mode === 'fixture' && <DemoBadge label="DATA UJI SINTETIS" />}
-            <span>{market.source} · {market.supported_count} saham tercakup · Maksimal {market.scan_limit} per pemindaian</span>
+            <span>{market.source} · {market.supported_count} saham tercakup · Cakupan pemindaian {market.scan_count}, batas {market.scan_limit}</span>
           </div>
+          {market.scan_notice && <p>{market.scan_notice}</p>}
           {market.gaps.map((gap) => <p key={gap}>{gap}</p>)}
           {market.unavailable.length > 0 && <p>{market.unavailable.length} saham belum tersedia.</p>}
           {market.fixture_tickers.length > 0 && <div className="flex flex-wrap gap-3">
@@ -131,7 +154,7 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
                 <input className={control} type="password" autoComplete="off" required value={code} onChange={(event) => setCode(event.target.value)} />
               </label>}
               <button className={button} disabled={submitting || isActive(job) || (!b4Enabled && !code)}>Pindai sekarang</button>
-              {retryable && <button type="button" className={control} disabled={submitting || (!b4Enabled && !code)}
+              {retryable && <button type="button" className={control} disabled={submitting || !retryReady || (!b4Enabled && !code)}
                 onClick={() => void submit(job.id)}>Ulangi bagian yang belum selesai</button>}
             </form>}
             {job && <div className="space-y-2 text-sm text-[#355674]">
@@ -139,7 +162,8 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
               <progress className="h-2 w-full accent-[#4A7296]" aria-label="Progres pemindaian" max={job.limit} value={processed} />
               <p>Berhasil {job.counts.success} · Gagal {job.counts.failed} · Dilewati {job.counts.skipped} · Data belum tersedia {job.counts.unavailable}</p>
               {job.limit < job.universe_count && <p>Pemindaian ini mencakup {job.limit} dari {job.universe_count} saham terdaftar pada sumber.</p>}
-              <p className="break-all text-xs text-[#617287]">ID pemindaian {job.id}</p>
+              <p>Percobaan {job.attempt}/3{retryable && !retryReady && job.retry_at &&
+                ` · Dapat diulang mulai ${formatWib(job.retry_at)}`}</p>
               {job.outcomes.length > 0 && <details>
                 <summary className="cursor-pointer">Rincian per saham</summary>
                 <ul className="space-y-1 pt-2">{job.outcomes.map((outcome) => <li key={outcome.ticker}>
@@ -147,7 +171,8 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
                 </li>)}</ul>
               </details>}
             </div>}
-            {results?.job && <Link className="text-sm font-semibold text-[#355674] underline" to="?tab=stochastic">Buka hasil pemindaian terakhir</Link>}
+            {job?.published_at && <Link className="text-sm font-semibold text-[#355674] underline"
+              to={b4Enabled ? `?tab=stochastic&pemindaian=${job.id}` : '?tab=stochastic'}>Buka hasil pemindaian</Link>}
           </GlassPanel>
           {eod && <GlassPanel className="space-y-2 p-4 text-sm text-[#355674]">
             <h2 className="font-semibold text-[#223042]">Auto EOD</h2>
@@ -156,6 +181,8 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
             <p>Sesi tuntas terakhir {eod.last_completed_session ? formatSession(eod.last_completed_session) : 'belum ada'}</p>
             {eod.last_successful_update && <p>Pembaruan berhasil {formatWib(eod.last_successful_update)}</p>}
             {eod.missed_sessions.length > 0 && <p>Belum dipindai {eod.missed_sessions.map(formatSession).join(', ')}</p>}
+            {!!eod.incomplete_sessions?.length &&
+              <p>Belum tuntas {eod.incomplete_sessions.map(formatSession).join(', ')}</p>}
             {eod.history.length > 0 && <ul>{eod.history.map((run) => <li key={run.id}>{formatSession(run.session)} · {run.label}</li>)}</ul>}
           </GlassPanel>}
         </>
@@ -163,11 +190,25 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
         <>
           <GlassPanel className="space-y-3 p-4">
             {results?.job?.published_at && <p className="text-sm text-[#355674]">
-              {results.current ? 'Hasil pemindaian' : 'Hasil sesi sebelumnya'} · {formatSession(results.job.session)} · Diperbarui {formatWib(results.job.published_at)}
+              {archiveId ? 'Arsip pemindaian' : results.current ? 'Hasil pemindaian' : 'Hasil sesi sebelumnya'} · {formatSession(results.job.session)} · Diperbarui {formatWib(results.job.published_at)}
               {results.job.rsi_period && ` · RSI ${results.job.rsi_period}`}
               {results.mode === 'fixture' && market?.mode !== 'fixture' && ' · Data uji sintetis'}
             </p>}
             <div className="flex flex-wrap gap-2">
+              {(archives.length > 0 || archiveId) && <select aria-label="Arsip pemindaian" className={control}
+                value={archiveId ?? ''} onChange={(event) => {
+                  const next = new URLSearchParams(params);
+                  if (event.target.value) next.set('pemindaian', event.target.value);
+                  else next.delete('pemindaian');
+                  setParams(next);
+                }}>
+                <option value="">Hasil terbaru</option>
+                {archiveId && !archives.some((archive) => archive.id === archiveId) &&
+                  <option value={archiveId}>Arsip yang dipilih</option>}
+                {archives.map((archive) => <option key={archive.id} value={archive.id}>
+                  {formatSession(archive.session)} · {archive.kind === 'eod' ? 'Auto EOD' : 'Manual'} · {archive.label}
+                </option>)}
+              </select>}
               <input aria-label="Cari kode saham" placeholder="Cari kode saham" className={control} value={search} onChange={(event) => updateFilters({ search: event.target.value })} />
               {market && /^[A-Z0-9]{2,6}$/.test(tickerQuery) &&
                 <Link className={control} to={stockPath(tickerQuery)}>Buka profil {tickerQuery}</Link>}
@@ -182,7 +223,9 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
             </div>
           </GlassPanel>
           {results && !cards.some(({ rows: found }) => found.length > 0) && <GlassPanel className="p-4 text-sm text-[#617287]">
-            {results.job ? 'Belum ada sinyal yang cocok dengan pilihan ini.' : 'Belum ada hasil pemindaian yang dapat ditampilkan.'}
+            {!results.job ? 'Belum ada hasil pemindaian yang dapat ditampilkan.'
+              : rows.some((row) => row.status === 'success') ? 'Belum ada sinyal yang cocok dengan pilihan ini.'
+              : 'Belum ada data yang memenuhi syarat untuk menilai sinyal pada pilihan ini.'}
           </GlassPanel>}
           {cards.map(({ key, rows: found }) => found.length > 0 && <section key={key} className="space-y-2">
             <h2 className="font-semibold text-[#223042]">{signalGroups[key]}</h2>
@@ -232,7 +275,7 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
           </section>)}
           {rows.some((row) => row.notice || row[tab]?.notice) && <GlassPanel className="p-4 text-sm text-[#355674]">
             <details>
-              <summary className="cursor-pointer">Rincian saham tanpa sinyal</summary>
+              <summary className="cursor-pointer">Rincian data dan hasil per saham</summary>
               <ul className="space-y-1 pt-2">{rows.filter((row) => row.notice || row[tab]?.notice).map((row) => <li key={row.ticker}>
                 <Link className="underline" to={stockPath(row.ticker, row.analysis_id)}>{row.ticker}</Link> · {row.notice ?? row[tab]?.notice}
               </li>)}</ul>

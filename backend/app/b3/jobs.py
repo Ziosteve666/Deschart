@@ -14,7 +14,7 @@ from .store import JobConflict, PostgresStore, retry_delay
 
 JAKARTA = ZoneInfo("Asia/Jakarta")
 RULES = "b3.1"
-LOG = logging.getLogger(__name__)
+LOG = logging.getLogger("uvicorn.error").getChild("deschart.scan")
 
 JOB_LABELS = {
     "queued": "Dalam antrean", "running": "Sedang dipindai", "complete": "Selesai",
@@ -47,6 +47,8 @@ def job_view(job: dict, outcomes: tuple | list[dict] = ()) -> dict:
                    or row["attempt"] == job["attempt"]]
     settings = job.get("settings", {})
     rsi = settings.get("rsi", {})
+    universe = job["universe"]
+    scan_scope = (universe.get("feed") or {}).get("scan_symbols")
     retry_at = (job["finished_at"] + timedelta(seconds=retry_delay(job))
                 if job.get("finished_at") and job["attempt"] < 3 and job["status"] in ("partial", "incomplete", "failed")
                 else None)
@@ -55,7 +57,7 @@ def job_view(job: dict, outcomes: tuple | list[dict] = ()) -> dict:
         "rsi_period": rsi.get("period"), "rsi_owner_revision": settings.get("rsi_owner_revision"),
         "id": job["id"], "kind": job["kind"], "session": job["session"], "status": job["status"],
         "label": JOB_LABELS[job["status"]], "attempt": job["attempt"], "limit": len(job["symbols"]),
-        "universe_count": len(job["universe"]["symbols"]) + len(job["universe"]["unavailable"]),
+        "universe_count": len(scan_scope) if scan_scope else len(universe["symbols"]) + len(universe["unavailable"]),
         "universe_revision": job["universe"]["revision"], "created_at": job["created_at"],
         "finished_at": job["finished_at"], "published_at": job["published_at"],
         "counts": {key: sum(row["status"] == key for row in visible) for key in OUTCOME_LABELS},
@@ -81,8 +83,7 @@ class Coordinator:
 
     @property
     def scope(self):
-        universe = self.provider.universe
-        return f"{universe.mode}:{universe.source}"
+        return self.provider.universe.scope
 
     def analysis(self):
         if not self.owner_settings:
@@ -95,10 +96,10 @@ class Coordinator:
 
     def enqueue(self, kind: str, session: date, retry=None, *, scope=None, universe: Universe | None = None):
         universe = self.provider.universe if universe is None else universe
-        symbols = (*universe.symbols, *universe.unavailable)
+        symbols = universe.scan_symbols
         if (self.full_universe or universe.feed) and len(symbols) > self.limit:
             raise JobConflict("scan_capacity")
-        return self.store.enqueue(scope or f"{universe.mode}:{universe.source}", kind, session, universe,
+        return self.store.enqueue(scope or universe.scope, kind, session, universe,
                                   symbols[:self.limit], None if retry else self.analysis().config, RULES,
                                   retry=retry, eod_enabled=self.eod_enabled,
                                   account_job=self.owner_settings and kind == "manual")
@@ -136,7 +137,10 @@ class Coordinator:
                 or original.feed != universe.feed or original.symbols != universe.symbols
                 or original.unavailable != universe.unavailable or job["session"] not in days):
             self.store.finish(worker, job["id"], "failed", False)
+            LOG.warning("DESCHART scan %s session=%s stopped after rules, scope, or session changed",
+                        job["kind"], job["session"])
             return
+        started = monotonic()
         analysis = Analysis(job["settings"])
         outcomes = self.store.processed(worker, job["id"])
         for ticker in job["symbols"]:
@@ -148,16 +152,12 @@ class Coordinator:
             at = self.now()
             try:
                 target = job["session"]
-                if calendar and target != days[0]:
+                if calendar and (job["kind"] == "eod" or target != days[0]):
                     data = self.provider.history(ticker, session=target)
                 else:
                     data = self.provider.history(ticker)
                 at = self.now()
-                if data.snapshot.ticker != ticker or data.snapshot.source != job["universe"]["source"]:
-                    raise ProviderFailure("invalid_snapshot")
-                if universe.feed and (not data.audit or data.audit.dataset != universe.feed.dataset
-                                      or data.audit.universe_revision != universe.revision
-                                      or data.audit.calendar_revision != calendar.revision):
+                if not data.matches(universe, ticker):
                     raise ProviderFailure("invalid_snapshot")
                 bars = data.snapshot.candles
                 tail = bars[-1]
@@ -179,14 +179,14 @@ class Coordinator:
                         break
             except ProviderFailure as exc:
                 reason = str(exc)
-                if reason == "suspended" and universe.feed:
+                if reason == "suspended" and universe.feed and job["kind"] == "eod":
                     status = "skipped"
                 else:
                     status = "failed" if reason == "invalid_snapshot" else "unavailable"
             except ValueError:
                 status, reason = "failed", "invalid_snapshot"
             self.store.save(worker, job, ticker, status, reason, view, data)
-            outcomes[ticker] = {"status": status, "attempt": job["attempt"]}
+            outcomes[ticker] = {"status": status, "attempt": job["attempt"], "reason": reason}
         counts = Counter(row["status"] for row in outcomes.values())
         if counts["failed"] or counts["unavailable"]:
             if counts["success"] or counts["skipped"]:
@@ -197,6 +197,6 @@ class Coordinator:
             status = "complete"
         publish = status == "complete" or (status == "partial" and (job["kind"] != "eod" or not universe.feed))
         self.store.finish(worker, job["id"], status, publish)
-        LOG.info("DESCHART scan %s session=%s status=%s success=%d failed=%d skipped=%d unavailable=%d",
-                 job["kind"], job["session"], status, counts["success"], counts["failed"],
-                 counts["skipped"], counts["unavailable"])
+        reasons = Counter(row["reason"] for row in outcomes.values() if row["reason"])
+        LOG.info("DESCHART scan %s session=%s status=%s attempt=%d duration=%.2fs counts=%s reasons=%s",
+                 job["kind"], job["session"], status, job["attempt"], monotonic() - started, dict(counts), dict(reasons))

@@ -47,7 +47,7 @@ def test_research_and_scan_history_check_entitlement_and_owner(monkeypatch):
     monkeypatch.setattr(store, "current_rsi_settings", lambda: settings.copy(), raising=False)
     app.include_router(create_router(provider, store, limit=5, accounts=accounts))
     with TestClient(app) as client:
-        for path in ("/status", "/tickers?query=UAT", "/stocks/UATA", "/scans/latest", "/screener", "/eod"):
+        for path in ("/status", "/tickers?query=UAT", "/stocks/UATA", "/scans/latest", "/screener", "/screener/history", "/watchlist?symbols=UATA", "/corporate-actions", "/eod"):
             assert client.get(f"/api/b3{path}").status_code == 401
             assert client.get(f"/api/b3{path}", headers=headers("free")).status_code == 403
         lookup = client.get("/api/b3/tickers?query=uata.jk", headers=headers("first"))
@@ -67,6 +67,18 @@ def test_research_and_scan_history_check_entitlement_and_owner(monkeypatch):
         assert owned["job"]["id"] == job_id
         assert client.get("/api/b3/screener", headers=headers("second")).json()["job"] is None
         saved = next(row["analysis_id"] for row in owned["rows"] if row["ticker"] == "UATA")
+        assert client.get("/api/b3/screener/history", headers=headers("first")).json()[0]["id"] == job_id
+        assert client.get("/api/b3/screener/history", headers=headers("second")).json() == []
+        assert client.get(f"/api/b3/screener?job_id={job_id}", headers=headers("second")).status_code == 404
+        archive_scan = client.get(f"/api/b3/screener?job_id={job_id}", headers=headers("first")).json()
+        assert archive_scan["job"]["id"] == job_id
+        assert archive_scan["rows"] == owned["rows"]
+        summary = client.get("/api/b3/watchlist?symbols=UATA,BBCA", headers=headers("first")).json()
+        assert summary["mode"] == "fixture"
+        assert summary["rows"] == [{"ticker": "UATA", "analysis_id": saved, "close": 126.0,
+                                    "previous_close": 125.0, "stochastic": "Golden Cross", "rsi": None}]
+        assert client.get("/api/b3/watchlist?symbols=UATA", headers=headers("second")).json()["rows"] == []
+        assert client.get("/api/b3/corporate-actions", headers=headers("first")).json()["status"] == "unavailable"
         settings.update(period=14, version=2)
         live_profile = client.get("/api/b3/stocks/UATA", headers=headers("first")).json()
         assert live_profile["rsi_period"] == 14

@@ -66,6 +66,7 @@ class FeedContract(Record):
     requests_per_day: int = Field(ge=1, le=100_000, strict=True)
     calendar: FeedCalendar
     corporate_actions: bool = False
+    scan_symbols: tuple[str, ...] | None = Field(default=None, min_length=1, max_length=2000)
 
     @field_validator("usage")
     @classmethod
@@ -84,6 +85,16 @@ class FeedAudit(Record):
     segment: Literal["regular"]
     adjustment_revision: Label
     adjustment_method: Label | None = None
+
+
+class Suspension(Record):
+    status: Literal["suspended"]
+    ticker: str
+    session: date
+    dataset: Label
+    universe_revision: Label
+    calendar_revision: Label
+    published_at: AwareDatetime
 
 
 class CorporateAction(Record):

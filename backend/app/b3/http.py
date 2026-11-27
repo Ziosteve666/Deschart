@@ -102,9 +102,6 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
     def research_user(authorization: str | None = Header(default=None)) -> UUID | None:
         return accounts.research(authorization) if accounts else None
 
-    def scope_of(universe):
-        return f"{universe.mode}:{universe.source}"
-
     def account_scope(base, user_id):
         return f"b4-account:{user_id}:{base}" if user_id else base
 
@@ -124,7 +121,7 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
         return recent_sessions(now, calendar=universe.feed.calendar if universe.feed else None)
 
     def capacity_notice(universe):
-        if (accounts or universe.feed) and len(universe.symbols) + len(universe.unavailable) > limit:
+        if (accounts or universe.feed) and len(universe.scan_symbols) > limit:
             return CONFLICTS["scan_capacity"]
         return None
 
@@ -142,7 +139,7 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
             "mode": universe.mode, "source": universe.source, "revision": universe.revision,
             "updated_at": universe.updated_at, "permission": universe.permission,
             "supported_count": len(universe.symbols), "unavailable": universe.unavailable,
-            "gaps": universe.gaps, "scan_limit": limit,
+            "gaps": universe.gaps, "scan_limit": limit, "scan_count": len(universe.scan_symbols),
             "scan_available": coordinator is not None and not capacity_notice(universe) and bool(sessions),
             "scan_notice": capacity_notice(universe) or (
                 None if sessions else "Kalender sesi BEI belum dapat dikonfirmasi."
@@ -173,9 +170,9 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
             if not coordinator:
                 raise HTTPException(503, "Riwayat analisis belum tersambung.")
             try:
-                saved = store.profile(account_scope(scope_of(universe), user_id), symbol, analysis_id)
+                saved = store.profile(account_scope(universe.scope, user_id), symbol, analysis_id)
                 if saved is None and user_id:
-                    saved = store.profile(scope_of(universe), symbol, analysis_id)
+                    saved = store.profile(universe.scope, symbol, analysis_id)
             except psycopg.Error:
                 raise HTTPException(503, "Riwayat analisis belum dapat dibuka.") from None
             if saved is None:
@@ -189,9 +186,7 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
             analysis = coordinator.analysis() if coordinator else Analysis()
             data = provider.history(symbol)
             at = provider.clock if isinstance(provider, FixtureProvider) else datetime.now(timezone.utc)
-            if universe.feed and (data.audit is None or data.audit.universe_revision != universe.revision
-                                  or data.audit.dataset != universe.feed.dataset
-                                  or data.audit.calendar_revision != universe.feed.calendar.revision):
+            if not data.matches(universe, symbol):
                 raise ProviderFailure("invalid_snapshot")
             return {**analysis.run(data, at, calendar=universe.feed.calendar if universe.feed else None),
                     "mode": universe.mode, "archived": False}
@@ -222,7 +217,7 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
         if not days or (session is not None and session not in days):
             raise HTTPException(409, "Sesi belum siap atau di luar riwayat pemindaian otomatis.")
         try:
-            scope = account_scope(scope_of(universe), user_id)
+            scope = account_scope(universe.scope, user_id)
             if retry:
                 original = store.job(scope, retry)
                 if original is None:
@@ -268,7 +263,7 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
                     user_id: UUID | None = Depends(research_user)):
         service, universe, _ = scans()
         try:
-            job = store.job(account_scope(scope_of(universe), user_id), job_id)
+            job = store.job(account_scope(universe.scope, user_id), job_id)
         except psycopg.Error:
             raise HTTPException(503, "Status pemindaian belum dapat dibaca.") from None
         if job is None and job_id:
@@ -277,27 +272,87 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
             background.add_task(service.work, job["scope"], recovery=True)
         return job_view(job, job["outcomes"]) if job else None
 
+    def publication_scopes(universe, user_id):
+        shared = universe.scope
+        return account_scope(shared, user_id), shared if user_id else None
+
+    def is_current(job, universe, now):
+        days = eligible_sessions(universe, now)
+        feed = job["universe"].get("feed") if job else None
+        calendar_revision = feed["calendar"]["revision"] if feed else None
+        return bool(job and days and job["session"] == days[0] and job["universe"]["revision"] == universe.revision
+                    and calendar_revision == (universe.feed.calendar.revision if universe.feed else None))
+
     @router.get("/screener")
-    def screener(user_id: UUID | None = Depends(research_user)):
-        service, universe, now = scans()
+    def screener(job_id: UUID | None = None, user_id: UUID | None = Depends(research_user)):
+        _, universe, now = scans()
+        scope, shared = publication_scopes(universe, user_id)
         try:
-            job, rows = store.published(account_scope(service.scope, user_id))
-            if job is None and user_id:
-                job, rows = store.published(service.scope)
+            job, rows = store.published(scope, shared=shared, job_id=job_id)
         except psycopg.Error:
             raise HTTPException(503, "Hasil pemindaian belum dapat dibaca.") from None
+        if job_id and not job:
+            raise HTTPException(404, "Arsip pemindaian belum tersedia.")
         published_job = job_view(job, rows) if job else None
         for row in rows:
             reason = row.pop("reason")
             row["notice"] = reason_text(reason) if reason else None
             row["label"] = OUTCOME_LABELS[row["status"]]
-        days = eligible_sessions(universe, now)
-        return {
-            "mode": universe.mode, "source": universe.source,
-            "current": bool(job and days and job["session"] == days[0]
-                            and job["universe"]["revision"] == universe.revision),
-            "job": published_job, "rows": rows,
-        }
+        return {"mode": universe.mode, "source": universe.source, "current": is_current(job, universe, now),
+                "job": published_job, "rows": rows}
+
+    @router.get("/screener/history")
+    def scan_history(user_id: UUID | None = Depends(research_user)):
+        _, universe, _ = scans()
+        try:
+            rows = store.publication_history(*publication_scopes(universe, user_id))
+        except psycopg.Error:
+            raise HTTPException(503, "Arsip pemindaian belum dapat dibaca.") from None
+        return [{**row, "label": JOB_LABELS[row["status"]]} for row in rows]
+
+    @router.get("/watchlist")
+    def watchlist(symbols: str = Query(max_length=1400), user_id: UUID | None = Depends(research_user)):
+        _, universe, now = scans()
+        try:
+            tickers = list(dict.fromkeys(normalize(item) for item in symbols.split(",")))
+        except ValueError:
+            raise HTTPException(422, "Daftar kode saham belum valid.") from None
+        if len(tickers) > 200:
+            raise HTTPException(422, "Maksimal 200 saham per Watchlist.")
+        try:
+            job, rows = store.watchlist(*publication_scopes(universe, user_id), tickers)
+        except psycopg.Error:
+            raise HTTPException(503, "Ringkasan Watchlist belum dapat dimuat.") from None
+        return {"mode": universe.mode, "current": is_current(job, universe, now),
+                "session": job["session"] if job else None, "rows": rows}
+
+    @router.get("/corporate-actions")
+    def corporate_actions(offset: int = Query(default=0, ge=0, le=2000),
+                          revision: str | None = Query(default=None, max_length=160),
+                          _user: UUID | None = Depends(research_user)):
+        if provider is None:
+            return {"status": "unavailable"}
+        universe, now = data_source()
+        try:
+            batch = provider.corporate_actions()
+        except ProviderFailure as exc:
+            code = str(exc)
+            if code == "corporate_actions_unavailable":
+                return {"status": "unavailable"}
+            if code == "provider_rate_limited":
+                delay = getattr(provider, "retry_after_seconds", 60)
+                raise HTTPException(429, reason_text(code), headers={"Retry-After": str(delay)}) from None
+            raise HTTPException(503, reason_text(code)) from None
+        if (batch.source != universe.source or batch.universe_revision != universe.revision
+                or universe.feed is None or batch.dataset != universe.feed.dataset):
+            return {"status": "unavailable"}
+        if revision and revision != batch.revision:
+            raise HTTPException(409, "Publikasi agenda telah berubah. Muat ulang dari halaman pertama.")
+        events = sorted(batch.events, key=lambda event: (event.effective_date, event.id), reverse=True)
+        end = offset + 30
+        return {"status": "available", "source": batch.source, "revision": batch.revision,
+                "published_at": batch.published_at, "stale": (now - batch.published_at).days >= 7,
+                "events": events[offset:end], "next_offset": end if end < len(events) else None}
 
     @router.get("/eod/jobs/{job_id}")
     def eod_job(job_id: UUID, background: BackgroundTasks, authorization: str | None = Header(default=None)):
@@ -306,7 +361,7 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
         authorized(authorization, os.getenv("DESCHART_B3_EOD_TOKEN"))
         service, universe, _ = scans()
         try:
-            job = store.job(scope_of(universe), job_id)
+            job = store.job(universe.scope, job_id)
         except psycopg.Error:
             raise HTTPException(503, "Status Auto EOD belum dapat dibaca.") from None
         if not job or job["kind"] != "eod":
@@ -325,7 +380,7 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
         if not days:
             return {"current": None, "catch_up": None}
         try:
-            history, _ = store.eod_status(scope_of(universe))
+            history, _ = store.eod_status(universe.scope)
         except psycopg.Error:
             raise HTTPException(503, "Riwayat Auto EOD belum dapat dibaca.") from None
         runs = {job["session"]: job for job in history}
@@ -337,10 +392,10 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
 
     @router.get("/eod")
     def eod_status(_user: UUID | None = Depends(research_user)):
-        service, universe, now = scans()
+        _, universe, now = scans()
         days = eligible_sessions(universe, now)
         try:
-            history, completed = store.eod_status(service.scope)
+            history, completed = store.eod_status(universe.scope)
         except psycopg.Error:
             raise HTTPException(503, "Riwayat Auto EOD belum dapat dibaca.") from None
         attempted = {job["session"] for job in history}

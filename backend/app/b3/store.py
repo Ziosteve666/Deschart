@@ -89,7 +89,8 @@ class PostgresStore:
                 )
                 active = None
             if active:
-                if active["scope"] != scope or (universe.feed and active["kind"] != kind):
+                if (active["scope"] != scope or (universe.feed and active["kind"] != kind)
+                        or (retry and active["id"] != retry)):
                     raise JobConflict("active_other_source")
                 return active
             previous = None
@@ -205,7 +206,7 @@ class PostgresStore:
     def processed(self, worker, job: UUID):
         with self.connection(worker) as conn:
             return {row["ticker"]: row for row in conn.execute(
-                "select ticker,status,attempt from deschart_market.b3_outcome where job_id=%s", (job,)
+                "select ticker,status,attempt,reason from deschart_market.b3_outcome where job_id=%s", (job,)
             )}
 
     def save(self, worker, job: dict, ticker: str, status: str, reason: str | None, view: dict | None, data):
@@ -244,12 +245,18 @@ class PostgresStore:
                 (status, publish, job),
             )
 
-    def published(self, scope: str):
+    @staticmethod
+    def publication(conn, scope: str, shared: str | None, job_id: UUID | None = None):
+        return conn.execute(
+            """select * from deschart_market.b3_job
+               where scope=any(%s) and published_at is not null and (%s::uuid is null or id=%s)
+               order by session desc, (scope=%s) desc, published_at desc, id desc limit 1""",
+            ([scope, shared] if shared else [scope], job_id, job_id, scope),
+        ).fetchone()
+
+    def published(self, scope: str, *, shared: str | None = None, job_id: UUID | None = None):
         with self.connection() as conn:
-            row = conn.execute(
-                """select * from deschart_market.b3_job where scope=%s and published_at is not null
-                   order by session desc, published_at desc limit 1""", (scope,),
-            ).fetchone()
+            row = self.publication(conn, scope, shared, job_id)
             if not row:
                 return None, []
             results = conn.execute(
@@ -261,6 +268,36 @@ class PostgresStore:
                    where o.job_id=%s order by o.ticker""", (row["id"],),
             ).fetchall()
         return row, results
+
+    def publication_history(self, scope: str, shared: str | None):
+        with self.connection() as conn:
+            return conn.execute(
+                """select id, kind, session, status, published_at,
+                          settings #> '{rsi,period}' as rsi_period
+                   from deschart_market.b3_job where scope=any(%s) and published_at is not null
+                   order by session desc, published_at desc, id desc limit 12""",
+                ([scope, shared] if shared else [scope],),
+            ).fetchall()
+
+    def watchlist(self, scope: str, shared: str | None, symbols: list[str]):
+        with self.connection() as conn:
+            job = self.publication(conn, scope, shared)
+            if not job:
+                return None, []
+            rows = conn.execute(
+                """select o.ticker, o.analysis_id,
+                   case when a.payload->'series'<>'[]'::jsonb then (s.candles->-1)->'close' end as close,
+                   case when a.payload->'series'<>'[]'::jsonb then (s.candles->-2)->'close' end as previous_close,
+                   coalesce(a.payload #> '{views,stochastic,confirmed,0,title}',
+                            a.payload #> '{views,stochastic,early_watch,0,title}',
+                            a.payload #> '{views,stochastic,risk_warnings,0,title}') as stochastic,
+                   coalesce(a.payload #> '{views,rsi,confirmed,0,title}',
+                            a.payload #> '{views,rsi,risk_warnings,0,title}') as rsi
+                   from deschart_market.b3_outcome o left join deschart_market.b3_analysis a on a.id=o.analysis_id
+                     left join deschart_market.b3_snapshot s on s.snapshot_id=a.snapshot_id
+                   where o.job_id=%s and o.ticker=any(%s) order by o.ticker""", (job["id"], symbols),
+            ).fetchall()
+        return job, rows
 
     def profile(self, scope: str, ticker: str, identifier: str):
         with self.connection() as conn:

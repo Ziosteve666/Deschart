@@ -10,7 +10,7 @@ esac
 api="${DESCHART_B3_EOD_URL%/}/api/b3/eod"
 
 read_api() {
-    curl --silent --show-error --fail --max-time 15 \
+    curl --silent --show-error --fail --max-time "${2:-15}" \
         --header "Authorization: Bearer $DESCHART_B3_EOD_TOKEN" "$api/$1"
 }
 
@@ -51,7 +51,7 @@ if [ "${1:-}" ]; then
     exit
 fi
 
-plan="$(read_api plan)"
+plan="$(read_api plan 75)"
 current="$(printf '%s' "$plan" | jq -r '.current // empty')"
 catch_up="$(printf '%s' "$plan" | jq -r '.catch_up // empty')"
 if [ -z "$current" ]; then
