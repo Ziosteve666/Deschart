@@ -1,0 +1,340 @@
+import assert from 'node:assert/strict';
+import { randomUUID, createHmac } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+
+const base = 'http://127.0.0.1:55440';
+const mirror = 'https://deschart-uat.supabase.co';
+const auth = 'http://127.0.0.1:55437';
+const rest = 'http://127.0.0.1:55438';
+const mail = 'http://127.0.0.1:55439';
+const pw = process.env.UAT_PLAYWRIGHT;
+const jwtSecret = process.env.UAT_JWT_SECRET;
+const email = process.env.UAT_OWNER_EMAIL;
+const password = process.env.UAT_OWNER_PASSWORD;
+const adminDsn = process.env.DESCHART_B6_TEST_ADMIN_DSN;
+assert(pw && jwtSecret && email && password && adminDsn, 'Local UAT environment is incomplete');
+assert.match(adminDsn, /^host=localhost port=55436 user=postgres dbname=deschart_e2e\b/);
+const { chromium, devices } = await import(pathToFileURL(pw).href);
+const browser = await chromium.launch({ executablePath: process.env.UAT_CHROMIUM || '/usr/bin/chromium',
+  args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+
+async function step(name, run) {
+  await run();
+  console.log('PASS', name);
+}
+
+async function until(callback, label, timeout = 12000) {
+  const expires = Date.now() + timeout;
+  while (Date.now() < expires) {
+    const value = await callback();
+    if (value) return value;
+    await new Promise(resolve => setTimeout(resolve, 200));
+  }
+  throw new Error(label);
+}
+
+function jwt(claims) {
+  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const body = Buffer.from(JSON.stringify(claims)).toString('base64url');
+  return `${header}.${body}.${createHmac('sha256', jwtSecret).update(`${header}.${body}`).digest('base64url')}`;
+}
+
+async function context(options = {}) {
+  const ctx = await browser.newContext(options);
+  await ctx.route(`${mirror}/**`, async route => {
+    const req = route.request();
+    const parts = new URL(req.url()).pathname.split('/');
+    const upstream = parts[1] === 'auth' ? auth : rest;
+    const target = new URL(req.url());
+    target.host = new URL(upstream).host;
+    target.protocol = 'http:';
+    target.pathname = '/' + parts.slice(3).join('/');
+    const sent = await req.allHeaders();
+    const headers = Object.fromEntries(Object.entries(sent).filter(([name]) => [
+      'authorization', 'content-type', 'prefer', 'accept', 'accept-profile', 'content-profile', 'range',
+    ].includes(name)));
+    if (headers.authorization?.startsWith('Bearer sb_publishable_')) {
+      delete headers.authorization;
+    }
+    const cors = {
+      'access-control-allow-origin': base,
+      'access-control-allow-headers': sent['access-control-request-headers'] || '*',
+      'access-control-allow-methods': 'GET, POST, PATCH, DELETE, OPTIONS',
+    };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    const upstreamResponse = await fetch(target, { method: req.method(), headers,
+      body: req.postDataBuffer() ?? undefined });
+    await route.fulfill({ status: upstreamResponse.status, headers: {
+      ...cors, 'content-type': upstreamResponse.headers.get('content-type') || 'application/json',
+    }, body: Buffer.from(await upstreamResponse.arrayBuffer()) });
+  });
+  return ctx;
+}
+
+async function api(path, token, method = 'GET', body) {
+  return fetch(`${base}${path}`, { method, headers: token ? { Authorization: `Bearer ${token}` } : {},
+    body });
+}
+
+async function credentials(page) {
+  return until(() => page.evaluate(() => {
+    const value = localStorage.getItem('deschart-b4-auth');
+    return value ? JSON.parse(value) : null;
+  }), 'No local verified browser session');
+}
+
+async function findMail(address, subject) {
+  const item = await until(async () => {
+    const body = await (await fetch(`${mail}/api/v1/messages`)).json();
+    return body.messages?.find(message =>
+      message.To?.some(recipient => recipient.Address === address) && subject.test(message.Subject));
+  }, `SMTP message was not received for ${subject}`);
+  const message = await (await fetch(`${mail}/api/v1/message/${item.ID}`)).json();
+  const link = message.HTML?.match(/href="([^"]+\/verify\?[^"]+)"/)?.[1]
+    ?? message.Text?.match(/https?:\/\/[^\s]+\/verify\?[^\s\])]+/)?.[0];
+  assert(link, 'Missing verification link');
+  const url = new URL(link.replaceAll('&amp;', '&'));
+  assert.equal(url.origin, auth);
+  return url.toString();
+}
+
+async function login(page, address, secret, success = true) {
+  await page.goto(`${base}/login`);
+  await page.locator('input[type=email]').fill(address);
+  await page.locator('input[type=password]').fill(secret);
+  await page.locator('form button[type=submit]').click();
+  if (success) await page.waitForURL(/\/(home|headquarter)$/);
+}
+
+async function restRequest(path, access, method = 'GET', body) {
+  return fetch(`${rest}${path}`, { method, headers: { Authorization: `Bearer ${access}`,
+    'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+}
+
+const ownerContext = await context({ viewport: { width: 1440, height: 1000 } });
+const memberContext = await context();
+const owner = await ownerContext.newPage();
+const member = await memberContext.newPage();
+ownerContext.setDefaultTimeout(8500);
+memberContext.setDefaultTimeout(8500);
+const memberEmail = `member-${randomUUID()}@example.com`;
+const memberPwd = `initial-${randomUUID()}`;
+const nextPwd = `reset-${randomUUID()}`;
+let ownerAuth, memberAuth, job, profilePath;
+const pageErrors = [];
+owner.on('pageerror', error => pageErrors.push(error.message));
+member.on('pageerror', error => pageErrors.push(error.message));
+
+try {
+  await step('landing, navigation, anonymous access and health', async () => {
+    await owner.goto(base);
+    await owner.getByRole('link', { name: 'Masuk', exact: true }).first().click();
+    await owner.waitForURL(/\/login$/);
+    assert.equal((await api('/healthz')).status, 200);
+    assert.equal((await api('/api/b3/status')).status, 401);
+    assert.equal((await api('/api/b4/session')).status, 401);
+    await owner.goto(`${base}/headquarter`);
+    await owner.waitForURL(/\/login/);
+  });
+
+  await step('signup and actual SMTP email confirmation', async () => {
+    await member.goto(`${base}/signup`);
+    await member.getByLabel('Nama Lengkap').fill('Peserta UAT');
+    await member.getByLabel('Email', { exact: true }).fill(memberEmail);
+    await member.getByLabel('Kata Sandi', { exact: true }).fill(memberPwd);
+    await member.getByRole('button', { name: 'Buat Akun', exact: true }).click();
+    await member.getByText(/Periksa email untuk mengonfirmasi/).waitFor();
+    await login(member, memberEmail, memberPwd, false);
+    await member.getByText(/Konfirmasi alamat email sebelum masuk/).waitFor();
+    await member.goto(await findMail(memberEmail, /confirm/i));
+    await member.waitForURL(/\/home$/);
+    memberAuth = await credentials(member);
+    assert(memberAuth.user.email_confirmed_at);
+  });
+
+  await step('Supabase password reset using the original PKCE browser', async () => {
+    await memberContext.clearCookies();
+    await member.evaluate(() => localStorage.removeItem('deschart-b4-auth'));
+    await member.goto(`${base}/forgot-password`);
+    await member.locator('input[type=email]').fill(memberEmail);
+    await member.getByRole('button', { name: 'Kirim Tautan Reset' }).click();
+    await member.getByText(/tautan reset akan dikirim/i).waitFor();
+    await member.goto(await findMail(memberEmail, /reset/i));
+    await member.getByLabel('Kata Sandi Baru', { exact: true }).fill(nextPwd);
+    await member.getByLabel('Ulangi Kata Sandi Baru').fill(nextPwd);
+    await member.getByRole('button', { name: 'Simpan Kata Sandi' }).click();
+    await member.waitForURL(/\/account$/);
+    await member.evaluate(() => localStorage.removeItem('deschart-b4-auth'));
+    await login(member, memberEmail, memberPwd, false);
+    await member.getByText('Email atau kata sandi tidak cocok.').waitFor();
+    await login(member, memberEmail, nextPwd);
+    memberAuth = await credentials(member);
+  });
+
+  await step('owner role, Free/Trial, ordinary Headquarter denial and no checkout', async () => {
+    await login(owner, email, password);
+    ownerAuth = await credentials(owner);
+    const owns = await (await api('/api/b4/membership', ownerAuth.access_token)).json();
+    assert.equal(owns.state, 'OWNER_ACTIVE');
+    assert.equal(owns.is_admin, true);
+    assert.equal((await api('/api/b3/status', memberAuth.access_token)).status, 403);
+    await member.goto(`${base}/membership`);
+    await member.getByRole('button', { name: 'Mulai Trial 72 Jam' }).click();
+    await member.getByText('Free Trial 72 Jam Aktif', { exact: true }).waitFor();
+    const trial = await (await api('/api/b4/membership', memberAuth.access_token)).json();
+    assert.equal(Date.parse(trial.trial_ends_at) - Date.parse(trial.trial_started_at), 72 * 3600 * 1000);
+    assert.equal((await api('/api/b4/trial', memberAuth.access_token, 'POST')).status, 204);
+    const unchanged = await (await api('/api/b4/membership', memberAuth.access_token)).json();
+    assert.equal(unchanged.trial_ends_at, trial.trial_ends_at);
+    assert.equal((await restRequest('/rpc/b4_rsi_history', memberAuth.access_token, 'POST', {})).status, 403);
+    await member.goto(`${base}/headquarter`);
+    assert.equal(await member.getByRole('heading', { name: 'Developer Headquarter' }).count(), 0);
+    await owner.goto(`${base}/membership/checkout`);
+    await owner.getByText('Pembayaran dan penukaran voucher VIP belum tersedia.').waitFor();
+  });
+
+  await step('home search and observable empty/loading/rate limit/retry states', async () => {
+    await owner.goto(`${base}/home`);
+    await owner.getByRole('searchbox', { name: 'Cari kode saham' }).or(owner.getByLabel('Cari kode saham')).fill('uAtA.JK');
+    await owner.getByText('UATA', { exact: true }).first().waitFor();
+    await ownerContext.route('**/api/b3/status', async route => {
+      await new Promise(resolve => setTimeout(resolve, 400));
+      await route.fulfill({ status: 429, headers: { 'Retry-After': '60' },
+        json: { detail: 'Penyedia sedang membatasi permintaan. Coba lagi nanti.' } });
+    }, { times: 1 });
+    await owner.goto(`${base}/screener?tab=stochastic`);
+    await owner.getByText('Memuat hasil pemindaian…', { exact: true }).waitFor();
+    await owner.getByRole('alert').getByText(/membatasi permintaan/).waitFor();
+    await owner.getByRole('button', { name: 'Muat ulang' }).click();
+    await owner.getByText('Belum ada hasil pemindaian yang dapat ditampilkan.').waitFor();
+  });
+
+  await step('Manual Scan, partial outcome, Auto EOD off and per-symbol provenance', async () => {
+    await owner.goto(`${base}/screener?tab=manual`);
+    await owner.getByText('Auto EOD nonaktif.').waitFor();
+    assert.equal((await api('/api/b3/eod/trigger', ownerAuth.access_token, 'POST')).status, 404);
+    const started = performance.now();
+    await owner.getByRole('button', { name: 'Pindai sekarang' }).click();
+    await owner.getByText(/Berhasil 3 · Gagal 0 · Dilewati 1 · Data belum tersedia 1/).waitFor();
+    job = await (await api('/api/b3/scans/latest', ownerAuth.access_token)).json();
+    assert.equal(job.session, '2026-11-26');
+    assert.equal(job.status, 'partial');
+    assert.equal(job.rsi_period, 10);
+    assert.equal(job.processed, 5);
+    assert(await owner.getByRole('button', { name: 'Ulangi bagian yang belum selesai' }).isDisabled());
+    const result = await (await api('/api/b3/screener', ownerAuth.access_token)).json();
+    const row = ticker => result.rows.find(item => item.ticker === ticker);
+    assert.equal(result.mode, 'fixture');
+    assert.equal(row('UATA').stochastic.confirmed[0].title, 'Golden Cross');
+    assert.equal(row('UATB').stochastic.early_watch[0].title, 'Early Watch');
+    assert.equal(row('UATC').stochastic.risk_warnings[0].title, 'Death Cross');
+    assert.equal(row('UATA').provenance.session, job.session);
+    assert.equal(row('UATA').provenance.revision, job.universe_revision);
+    assert.equal(row('UATA').provenance.published_at, '2026-11-26T17:00:00+07:00');
+    profilePath = `/stocks/UATA?analisis=${row('UATA').analysis_id}`;
+    console.log(JSON.stringify({ session: job.session, counts: job.counts, rsiPeriod: job.rsi_period,
+      sourceAt: row('UATA').provenance.published_at, observedBrowserMs: Math.round(performance.now() - started) }));
+    await owner.getByRole('link', { name: 'Buka hasil pemindaian' }).click();
+    await owner.getByText(/Golden Cross ·/).first().waitFor();
+    await owner.goto(`${base}/screener?tab=rsi&pemindaian=${job.id}`);
+    await owner.getByText(/Arsip pemindaian.*RSI 10/).waitFor();
+  });
+
+  await step('KLineChart, Planner, Watchlist, notes and drawings survive reload', async () => {
+    await owner.goto(base + profilePath);
+    await owner.getByText('Riwayat pemindaian').waitFor();
+    await owner.locator('canvas').first().waitFor();
+    await owner.getByRole('button', { name: 'Tambah ke Watchlist' }).click();
+    await owner.getByRole('button', { name: 'Tersimpan di Watchlist' }).waitFor();
+    await owner.getByRole('button', { name: 'Trade Planner' }).click();
+    await owner.getByRole('button', { name: /Buy on Weakness|BOW/i }).first().waitFor();
+    await owner.getByRole('button', { name: /Buy on Breakout|BOB/i }).first().waitFor();
+    await owner.getByRole('button', { name: /Catatan|Notes/i }).click();
+    await owner.getByLabel('Catatan analisis untuk UATA').fill('Catatan pribadi B6');
+    await owner.getByRole('button', { name: 'Simpan Catatan' }).click();
+    await owner.getByText('Catatan tersimpan di akun.').waitFor();
+    await owner.getByRole('button', { name: 'Chart', exact: true }).click();
+    await owner.getByRole('button', { name: 'Garis Horizontal' }).click();
+    const box = await owner.locator('canvas').first().boundingBox();
+    assert(box?.width > 100 && box.height > 100);
+    await owner.mouse.click(box.x + box.width * 0.55, box.y + box.height * 0.45);
+    await owner.getByText(/Gambar baru dibuat/).waitFor();
+    await owner.getByRole('button', { name: 'Simpan Gambar' }).click();
+    await owner.getByText('Gambar tersimpan di akun.', { exact: true }).waitFor();
+    await owner.reload();
+    await owner.getByText('1 gambar tersimpan di akun').waitFor();
+    await owner.getByRole('button', { name: /Catatan|Notes/i }).click();
+    await until(async () => await owner.getByLabel('Catatan analisis untuk UATA').inputValue() === 'Catatan pribadi B6',
+      'Saved note did not reappear');
+    await owner.goto(`${base}/watchlist`);
+    await owner.getByText('UATA', { exact: true }).first().waitFor();
+  });
+
+  await step('cross-account data isolation, archived analysis and RSI revision', async () => {
+    assert.equal((await api(`/api/b3/scans/${job.id}`, memberAuth.access_token)).status, 404);
+    assert.equal((await api(`/api/b3/screener?job_id=${job.id}`, memberAuth.access_token)).status, 404);
+    const archive = profilePath.split('=')[1];
+    assert.equal((await api(`/api/b3/stocks/UATA?analysis_id=${archive}`, memberAuth.access_token)).status, 404);
+    const cross = await restRequest(`/b4_research?user_id=eq.${ownerAuth.user.id}`, memberAuth.access_token);
+    assert.equal(cross.status, 200);
+    assert.deepEqual(await cross.json(), []);
+    await owner.goto(`${base}/headquarter`);
+    await owner.getByRole('heading', { name: 'Developer Headquarter' }).waitFor();
+    await owner.getByLabel('Periode RSI', { exact: true }).fill('14');
+    await owner.getByRole('button', { name: 'Simpan Periode' }).click();
+    await owner.getByText(/Periode RSI 14 tersimpan/).waitFor();
+    const archived = await (await api(`/api/b3/stocks/UATA?analysis_id=${archive}`, ownerAuth.access_token)).json();
+    const current = await (await api('/api/b3/stocks/UATA', ownerAuth.access_token)).json();
+    assert.equal(archived.rsi_period, 10);
+    assert.equal(current.rsi_period, 14);
+    assert.notEqual(archived.settings.rsi_owner_revision, current.settings.rsi_owner_revision);
+    await owner.goto(`${base}/corporate-actions`);
+    await owner.getByText(/Agenda resmi emiten belum tersedia|Agenda Corporate Actions belum tersedia/i).first().waitFor();
+  });
+
+  await step('mobile menu, results, chart, and page widths', async () => {
+    const mobileContext = await context(devices['Pixel 7']);
+    const mobile = await mobileContext.newPage();
+    mobile.on('pageerror', error => pageErrors.push(error.message));
+    try {
+      await login(mobile, email, password);
+      await mobile.getByRole('button', { name: 'Buka menu navigasi' }).click();
+      await mobile.getByRole('navigation', { name: 'Navigasi seluler' }).waitFor();
+      await mobile.goto(`${base}/screener?tab=stochastic&pemindaian=${job.id}`);
+      await mobile.getByText(/Golden Cross ·/).last().waitFor();
+      assert(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2));
+      await mobile.goto(base + profilePath);
+      await mobile.locator('canvas').first().waitFor();
+      assert(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2));
+    } finally {
+      await mobileContext.close();
+    }
+  });
+
+  await step('trial expiry, expired bearer, and logout', async () => {
+    execFileSync(process.env.UAT_PYTHON || 'backend/.venv/bin/python', ['-c', `
+import os, sys, psycopg
+with psycopg.connect(os.environ["DESCHART_B6_TEST_ADMIN_DSN"]) as conn:
+    conn.execute("""update public.b4_memberships
+        set trial_started_at=now()-interval '73 hours', trial_ends_at=now()-interval '1 hour'
+        where user_id=%s""", (sys.argv[1],))
+`, memberAuth.user.id]);
+    assert.equal((await api('/api/b3/status', memberAuth.access_token)).status, 403);
+    assert.equal((await (await api('/api/b4/membership', memberAuth.access_token)).json()).state, 'TRIAL_EXPIRED');
+    const expired = jwt({ sub: memberAuth.user.id, aud: 'authenticated', role: 'authenticated', exp: 1 });
+    assert.equal((await api('/api/b4/session', expired)).status, 401);
+    await owner.goto(`${base}/account`);
+    await owner.getByRole('button', { name: 'Account', exact: true }).click();
+    await owner.getByRole('menuitem', { name: 'Logout', exact: true }).click();
+    await until(() => owner.evaluate(() => !localStorage.getItem('deschart-b4-auth')), 'Session survived logout');
+    const refresh = await fetch(`${auth}/token?grant_type=refresh_token`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: ownerAuth.refresh_token }) });
+    assert(!refresh.ok, 'Refresh token survived logout');
+    await owner.goto(`${base}/home`);
+    await owner.waitForURL(/\/login/);
+    assert.deepEqual(pageErrors, []);
+  });
+} finally {
+  await browser.close();
+}

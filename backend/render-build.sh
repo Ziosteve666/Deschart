@@ -3,6 +3,23 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+case "${DESCHART_B4_ENABLED:-0}:${VITE_DESCHART_B4:-0}" in
+    0:0) ;;
+    1:1)
+        if [ -z "${DESCHART_SUPABASE_URL:-}" ] ||
+           [ -z "${DESCHART_SUPABASE_PUBLISHABLE_KEY:-}" ] ||
+           [ "${VITE_DESCHART_SUPABASE_URL:-}" != "$DESCHART_SUPABASE_URL" ] ||
+           [ "${VITE_DESCHART_SUPABASE_PUBLISHABLE_KEY:-}" != "$DESCHART_SUPABASE_PUBLISHABLE_KEY" ]; then
+            echo "B4 frontend and backend need the same Supabase URL and publishable key." >&2
+            exit 1
+        fi
+        ;;
+    *)
+        echo "DESCHART_B4_ENABLED and VITE_DESCHART_B4 must match." >&2
+        exit 1
+        ;;
+esac
+
 if [ "$(uname -m)" != x86_64 ]; then
     echo "The Render build bootstrap targets Linux x86_64." >&2
     exit 1

@@ -188,3 +188,21 @@ def test_owner_provisioning_is_confirmed_specific_and_idempotent():
             ).fetchone() == (False,)
         finally:
             connection.rollback()
+
+
+def test_expired_auth_bearer_maps_to_unauthenticated(monkeypatch, tmp_path):
+    (tmp_path / "index.html").write_text("<html></html>")
+    monkeypatch.setenv("DESCHART_B4_ENABLED", "1")
+    monkeypatch.setenv("DESCHART_SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("DESCHART_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_testing")
+
+    def supabase(request):
+        assert request.url.path == "/auth/v1/user"
+        code = "bad_jwt" if request.headers["authorization"] == "Bearer expired" else "user_banned"
+        return httpx.Response(403, json={"error_code": code})
+
+    with TestClient(create_app(tmp_path, auth_transport=httpx.MockTransport(supabase))) as client:
+        expired = client.get("/api/b4/session", headers={"Authorization": "Bearer expired"})
+        banned = client.get("/api/b4/session", headers={"Authorization": "Bearer banned"})
+        assert expired.status_code == 401
+        assert banned.status_code == 403

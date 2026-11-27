@@ -61,6 +61,15 @@ class Accounts:
             if response.status_code == 401:
                 raise HTTPException(401, "Sesi berakhir. Silakan masuk kembali.")
             if response.status_code == 403:
+                if path == "/auth/v1/user":
+                    try:
+                        error = response.json()
+                    except ValueError:
+                        error = None
+                    if isinstance(error, dict) and error.get("error_code") in (
+                        "bad_jwt", "session_expired", "session_not_found",
+                    ):
+                        raise HTTPException(401, "Sesi berakhir. Silakan masuk kembali.")
                 raise HTTPException(403, "Akun tidak dapat mengakses layanan ini.")
             if response.status_code == 429:
                 raise HTTPException(429, "Terlalu banyak permintaan. Coba lagi sebentar.")

@@ -60,6 +60,8 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
         raise ValueError("Auto EOD requires a licensed provider")
     if personal_csv and (accounts is None or accounts.owner_id is None):
         raise ValueError("Personal CSV requires a configured owner and Supabase account verification")
+    if personal_csv and os.getenv("DESCHART_PROVIDER", "disabled") != "disabled":
+        raise ValueError("Personal CSV requires the legacy provider to be disabled")
     if provider is not None and getattr(provider, "approval", None) and not accounts:
         raise ValueError("Licensed B5 data requires B4 account entitlement")
     if personal_csv and os.getenv("RENDER") == "true" and store is None:
