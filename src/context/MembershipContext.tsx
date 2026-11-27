@@ -42,9 +42,10 @@ export function MembershipProvider({ children }: { children: React.ReactNode }) 
   const [clockTick, setClockTick] = useState(() => Date.now());
 
   const refreshPlans = useCallback(async () => {
+    if (b4Enabled) return;
     try {
       const plans = await services.pricing.listPublicPlans();
-      setVipPlans(b4Enabled ? plans.map((plan) => ({ ...plan, priceIdr: null })) : plans);
+      setVipPlans(plans);
     } catch {
       setVipPlans([]);
     }
@@ -113,7 +114,7 @@ export function MembershipProvider({ children }: { children: React.ReactNode }) 
       isDeveloperAdmin: Boolean(profile?.accountStatus === 'ACTIVE' && profile.adminRole === 'DEVELOPER_ADMIN' &&
         (profile.authProvider !== 'DEMO_PRESET' || import.meta.env.DEV)),
       vipPlans,
-      loading: loading || Boolean(currentUserId && !visible && !error),
+      loading: !visible && (loading || Boolean(currentUserId && !error)),
       serviceError: error,
       refreshMembership,
       refreshPlans,

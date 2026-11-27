@@ -47,7 +47,7 @@ class CsvBundle(Record):
 
 
 class PersonalCsvProvider:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path | None):
         self.path = path
         self._lock = Lock()
         self._signature = None
@@ -57,6 +57,8 @@ class PersonalCsvProvider:
         self._history = {}
 
     def _refresh(self):
+        if self.path is None:
+            raise ProviderFailure("universe_unavailable")
         try:
             stat = self.path.stat()
             signature = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
@@ -64,22 +66,44 @@ class PersonalCsvProvider:
                 return
             with self.path.open("rb") as file:
                 raw = file.read(MAX_BUNDLE + 1)
-            if len(raw) > MAX_BUNDLE:
-                raise ValueError("Bundle too large")
-            bundle = CsvBundle.model_validate_json(raw)
-            self._symbols = {normalize(ticker): value for ticker, value in bundle.symbols.items()}
-            self._universe = Universe(
-                mode="personal_csv", permission="owner_supplied_personal_use",
-                source=SOURCE_LABELS[bundle.source], revision=sha256(raw).hexdigest(),
-                updated_at=bundle.acquired_at, symbols=tuple(sorted(self._symbols)),
-                gaps=(("Nilai transaksi pasar reguler tidak tersedia dari CSV Yahoo.",)
-                      if bundle.source == "yahoo_csv" else ()),
-            )
-            self._bundle = bundle
-            self._history.clear()
+            self.load(raw)
             self._signature = signature
         except (ValueError, OSError) as exc:
             raise ProviderFailure("universe_unavailable") from exc
+
+    def load(self, raw):
+        if len(raw) > MAX_BUNDLE:
+            raise ValueError("Bundle too large")
+        bundle = CsvBundle.model_validate_json(raw)
+        symbols = {normalize(ticker): value for ticker, value in bundle.symbols.items()}
+        universe = Universe(
+            mode="personal_csv", permission="owner_supplied_personal_use",
+            source=SOURCE_LABELS[bundle.source], revision=sha256(raw).hexdigest(),
+            updated_at=bundle.acquired_at, symbols=tuple(sorted(symbols)),
+            gaps=(("Nilai transaksi pasar reguler tidak tersedia dari CSV Yahoo.",)
+                  if bundle.source == "yahoo_csv" else ()),
+        )
+        self._symbols, self._universe, self._bundle = symbols, universe, bundle
+        self._history.clear()
+
+    def coverage(self):
+        with self._lock:
+            self._refresh()
+            return self.loaded_coverage()
+
+    def loaded_coverage(self):
+        last = {}
+        for ticker in self._universe.symbols:
+            try:
+                data = self._history.get(ticker)
+                if data is None:
+                    self._history[ticker] = data = self._parse(ticker)
+                if isinstance(data, str):
+                    raise ProviderFailure(data)
+                last[ticker] = {"session": data.snapshot.candles[-1].date, "candles": len(data.snapshot.candles)}
+            except ProviderFailure as exc:
+                last[ticker] = {"session": None, "reason": str(exc)}
+        return {"final_through": self._bundle.final_through, "ticker_coverage": last}
 
     @property
     def universe(self) -> Universe:

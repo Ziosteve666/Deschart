@@ -203,6 +203,7 @@ export function StockProfilePage() {
               </h1>
               {(!analysis || analysis.mode === 'fixture') && <DemoBadge label={analysis ? 'DATA UJI SINTETIS' : 'DATA DEMO'} />}
               {finality && analysis?.provenance.finality !== 'unknown' && <FinalityTag finality={finality} />}
+              {analysis?.provenance.historical_prices && <span className="rounded-md bg-amber-50 px-2 py-1 text-xs font-medium text-amber-900">Harga historis · sesi terbaru belum tersedia</span>}
               {analysis?.archived && <span className="rounded-md bg-white/70 px-2 py-1 text-xs text-[#355674]">Riwayat pemindaian</span>}
             </div>
             <p className="text-base font-semibold text-[#355674]">

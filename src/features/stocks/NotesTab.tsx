@@ -5,6 +5,7 @@ import { formatDateTimeWib } from '../../lib/formatters';
 import { services } from '../../services';
 import { useAuth } from '../../context/AuthContext';
 import { b4Enabled } from '../../services/b4/client';
+import { ChartImageArchive } from './ChartImageArchive';
 import { getNote, saveNote } from '../../services/b4/research';
 
 export function NotesTab({ ticker }: { ticker: string }) {
@@ -76,6 +77,7 @@ export function NotesTab({ ticker }: { ticker: string }) {
   };
 
   return (
+    <div className="space-y-4">
     <GlassPanel crisp className="p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
@@ -152,5 +154,7 @@ export function NotesTab({ ticker }: { ticker: string }) {
         </div>
       </div>
     </GlassPanel>
+    {b4Enabled && userId && <ChartImageArchive key={userId + ticker} userId={userId} ticker={ticker} />}
+    </div>
   );
 }

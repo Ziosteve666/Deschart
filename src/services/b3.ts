@@ -49,6 +49,7 @@ export interface Provenance {
   session: string;
   finality: 'final' | 'provisional' | 'unknown';
   evaluation_session?: string;
+  historical_prices?: boolean;
   adjustment?: 'unknown' | 'raw' | 'split' | 'total_return';
 }
 

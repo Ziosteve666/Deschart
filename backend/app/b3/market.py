@@ -397,7 +397,7 @@ class FixtureProvider:
 FIXTURE_SYMBOLS = frozenset((*FixtureProvider.universe.symbols, *FixtureProvider.universe.unavailable))
 
 
-def configured_provider() -> Provider | None:
+def configured_provider(operations=None) -> Provider | None:
     mode = os.getenv("DESCHART_B3_PROVIDER", "disabled")
     if mode == "disabled":
         return None
@@ -405,7 +405,13 @@ def configured_provider() -> Provider | None:
         return FixtureProvider()
     if mode == "personal_csv":
         from app.b6.csv_source import PersonalCsvProvider
-        return PersonalCsvProvider(Path(os.environ["DESCHART_B6_CSV_BUNDLE"]))
+        path = Path(value) if (value := os.getenv("DESCHART_B6_CSV_BUNDLE")) else None
+        if operations:
+            from app.b7.market import ImportedCsvProvider
+            return ImportedCsvProvider(path, operations)
+        if not path:
+            raise ValueError("Personal CSV requires a bundle or durable owner upload storage")
+        return PersonalCsvProvider(path)
     if mode == "licensed":
         manifest = Path(os.environ["DESCHART_B3_UNIVERSE"])
         directory = os.getenv("DESCHART_B3_DATA_DIR")

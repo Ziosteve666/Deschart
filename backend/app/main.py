@@ -10,6 +10,8 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from .b3.access import configure_uat, enabled
 from .b4.accounts import Accounts
+from .b7.database import Operations
+from .b7.http import build_router
 from .b3.http import create_router
 from .market_data.models import normalize
 from .market_data.provider import configured_provider, universe, UNIVERSE_REVISION, InvalidSnapshot, Unavailable
@@ -19,7 +21,7 @@ DIST = Path(__file__).resolve().parents[2] / "dist"
 SPA = re.compile(r"/(?:login|signup|forgot-password|reset-password|app|home|screener|corporate-actions|watchlist|account|membership(?:/checkout)?|headquarter|stocks/[a-z0-9_-]+)?/?", re.I)
 
 
-def create_app(dist: Path = DIST, *, auth_transport=None) -> FastAPI:
+def create_app(dist: Path = DIST, *, auth_transport=None, payment_transport=None) -> FastAPI:
     if not (dist / "index.html").is_file():
         raise RuntimeError("Build the React frontend with npm run build before startup")
     app = FastAPI(title="DESCHART", version=API_SCHEMA, docs_url=None, redoc_url=None, openapi_url=None)
@@ -42,7 +44,7 @@ def create_app(dist: Path = DIST, *, auth_transport=None) -> FastAPI:
     @app.get("/api/version")
     def version():
         result = {"api_schema": API_SCHEMA, "engine": ENGINE, "algorithm_config": ALGORITHM_CONFIG,
-                  "engine_status": "legacy_unvalidated", "application_release": "B6"}
+                  "engine_status": "legacy_unvalidated", "application_release": "B7"}
         if release_sha:
             result["git_sha"] = release_sha
         return result
@@ -74,19 +76,22 @@ def create_app(dist: Path = DIST, *, auth_transport=None) -> FastAPI:
         return {"snapshot_id": snapshot.snapshot_id, "snapshot": snapshot,
                 "quality": snapshot.quality(datetime.now(timezone.utc), 55, timedelta(days=7))}
 
-    accounts = None
+    accounts = operations = None
     if enabled("DESCHART_B4_ENABLED"):
         accounts = Accounts(auth_transport)
+        dsn = os.getenv("DESCHART_B3_DATABASE_URL") or os.getenv("DESCHART_DATABASE_URL")
+        operations = Operations(dsn, accounts.owner_id) if dsn else None
         app.include_router(accounts.router())
+        app.include_router(build_router(accounts, operations, payment_transport=payment_transport))
 
         @app.middleware("http")
         async def private_api(request, call_next):
             response = await call_next(request)
-            if request.url.path.startswith(("/api/b3/", "/api/b4/")):
+            if request.url.path.startswith(("/api/b3/", "/api/b4/", "/api/b7/")):
                 response.headers["Cache-Control"] = "no-store"
             return response
 
-    app.include_router(create_router(uat=configure_uat(app, account_auth=accounts is not None), accounts=accounts))
+    app.include_router(create_router(uat=configure_uat(app, account_auth=accounts is not None), accounts=accounts, operations=operations))
 
     @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     async def frontend(path: str, request: Request):

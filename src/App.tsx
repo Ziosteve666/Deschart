@@ -36,6 +36,11 @@ const StockProfilePage = lazy(() =>
   }))
 );
 
+const LiveHeadquarter = lazy(() => import('./features/headquarter/LiveHeadquarter').then(module => ({ default: module.LiveHeadquarter })));
+const LiveMembership = lazy(() => import('./features/membership/LiveMembership').then(module => ({ default: module.LiveMembership })));
+const LiveCheckout = lazy(() => import('./features/membership/LiveCheckout').then(module => ({ default: module.LiveCheckout })));
+const loadingWorkspace = <p role="status" className="glass-panel rounded-2xl p-5 text-sm text-[#355674]">Memuat halaman…</p>;
+
 function ProtectedWorkspace({ children }: { children: React.ReactNode }) {
   return (
     <ProtectedRoute>
@@ -141,7 +146,7 @@ export default function App() {
                     path="/membership"
                     element={
                       <ProtectedWorkspace>
-                        <MembershipPage />
+                        {b4Enabled ? <Suspense fallback={loadingWorkspace}><LiveMembership /></Suspense> : <MembershipPage />}
                       </ProtectedWorkspace>
                     }
                   />
@@ -149,7 +154,7 @@ export default function App() {
                     path="/membership/checkout"
                     element={
                       <ProtectedWorkspace>
-                        <CheckoutPage />
+                        {b4Enabled ? <Suspense fallback={loadingWorkspace}><LiveCheckout /></Suspense> : <CheckoutPage />}
                       </ProtectedWorkspace>
                     }
                   />
@@ -160,7 +165,7 @@ export default function App() {
                     element={
                       <ProtectedWorkspace>
                         <AdminRoute>
-                          <HeadquarterPage />
+                          {b4Enabled ? <Suspense fallback={loadingWorkspace}><LiveHeadquarter /></Suspense> : <HeadquarterPage />}
                         </AdminRoute>
                       </ProtectedWorkspace>
                     }

@@ -17,8 +17,6 @@ import { HqFreeVouchersTab } from './HqFreeVouchersTab';
 import { HqOverviewTab } from './HqOverviewTab';
 import { HqPaymentsTab } from './HqPaymentsTab';
 import { HqPricingTab } from './HqPricingTab';
-import { b4Enabled } from '../../services/b4/client';
-import { HqRsiSettings } from './HqRsiSettings';
 import { HqUsersTab } from './HqUsersTab';
 
 type HqTab =
@@ -45,10 +43,6 @@ const HQ_TABS: Array<{
 ];
 
 export function HeadquarterPage() {
-  return b4Enabled ? <HqRsiSettings /> : <DemoHeadquarterPage />;
-}
-
-function DemoHeadquarterPage() {
   const [activeTab, setActiveTab] = useState<HqTab>('overview');
 
   return (

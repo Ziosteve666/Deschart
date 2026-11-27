@@ -58,7 +58,9 @@ if [ -z "$current" ]; then
     echo 'Belum ada sesi BEI dalam cakupan kalender.'
     exit 0
 fi
-run_session "$current"
+result=0
+run_session "$current" || result=$?
 if [ "$catch_up" ]; then
-    run_session "$catch_up"
+    run_session "$catch_up" || result=$?
 fi
+exit "$result"

@@ -68,15 +68,20 @@ def job_view(job: dict, outcomes: tuple | list[dict] = ()) -> dict:
 
 class Coordinator:
     def __init__(self, provider: Provider, store: PostgresStore, limit: int, *, eod_enabled=False, owner_settings=False,
-                 full_universe=False):
+                 full_universe=False, eod_allowed=None):
         self.provider = provider
         self.store = store
         self.limit = limit
-        self.eod_enabled = eod_enabled
+        self._eod_enabled = eod_enabled
+        self._eod_allowed = eod_allowed
         self.owner_settings = owner_settings
         self.full_universe = full_universe
         self._work_guard = Lock()
         self._last_recovery = float("-inf")
+
+    @property
+    def eod_enabled(self):
+        return self._eod_enabled and (self._eod_allowed is None or self._eod_allowed())
 
     def now(self):
         return self.provider.clock if isinstance(self.provider, FixtureProvider) else datetime.now(timezone.utc)

@@ -12,6 +12,7 @@ import {
 } from 'klinecharts';
 import {
   Check,
+  Camera,
   ChevronLeft,
   ChevronRight,
   Minus,
@@ -28,6 +29,7 @@ import {
 import { DemoBadge, GlassPanel } from '../../components/glass/GlassPrimitives';
 import { useAuth } from '../../context/AuthContext';
 import { b4Enabled } from '../../services/b4/client';
+import { saveChartImage } from '../../services/b7/chartImages';
 import { getDrawings, saveDrawings } from '../../services/b4/research';
 import { usePreferences } from '../../context/PreferencesContext';
 import { cn, formatIdr } from '../../lib/formatters';
@@ -203,6 +205,24 @@ export function StockChartPanel({
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<Chart | null>(null);
+
+  const [archiveStatus, setArchiveStatus] = useState<{ message: string; error?: boolean }>();
+  const [archiving, setArchiving] = useState(false);
+
+  async function archiveImage() {
+    const chart = chartRef.current;
+    if (!userId || !backend || !chart || archiving || !candles.length) return;
+    setArchiving(true);
+    setArchiveStatus(undefined);
+    try {
+      await saveChartImage(userId, ticker, chart.getConvertPictureUrl(true, 'png', '#ffffff'), backend.mode);
+      setArchiveStatus({ message: 'Foto grafik tersimpan di Catatan.' });
+    } catch (err) {
+      setArchiveStatus({ message: (err as Error).message, error: true });
+    } finally {
+      setArchiving(false);
+    }
+  }
 
   const [showMa20, setShowMa20] = useState(preferences.showMa20ByDefault);
   const [showMa50, setShowMa50] = useState(preferences.showMa50ByDefault);
@@ -908,6 +928,17 @@ export function StockChartPanel({
             </button>
           </div>
         </div>
+
+        {b4Enabled && backend && userId && candles.length > 0 && <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => void archiveImage()} disabled={archiving}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[#C8D8E8] bg-white/75 px-3 text-xs font-semibold text-[#355674] hover:bg-white disabled:opacity-50">
+            <Camera className="h-4 w-4" aria-hidden="true" />
+            {archiving ? 'Menyimpan foto…' : 'Simpan Foto Grafik'}
+          </button>
+          {archiveStatus && <p role={archiveStatus.error ? 'alert' : 'status'} className={archiveStatus.error ? 'text-xs text-rose-900' : 'text-xs text-[#275e50]'}>
+            {archiveStatus.message}
+          </p>}
+        </div>}
 
         {/* Drawing Tools Row */}
         <div className="mt-3 flex flex-col gap-2.5 border-t border-[#C8D8E8]/60 pt-3 sm:flex-row sm:items-center sm:justify-between">

@@ -46,7 +46,7 @@ class Analysis:
         return result
 
     def run(self, data: MarketData, at: datetime, *, calendar: FeedCalendar | None = None,
-            target_session: date | None = None) -> dict:
+            target_session: date | None = None, historical_prices: bool = False) -> dict:
         snapshot = data.snapshot
         sessions = SessionContext(calendar, target_session)
         stoch = stochastic.analyze(snapshot, at, self.stochastic, early_watch=True, sessions=sessions)
@@ -68,12 +68,12 @@ class Analysis:
         else:
             status = "success"
         # A valid price preview can still have no authoritative screening signal.
-        prices_usable = not any(
-            reason in {"acquired_after_evaluation", "invalid_snapshot", "non_session_bar", "premature_finality",
-                       "unverified_finality", "stale", "stale_provisional", "calendar_unavailable",
-                       "unknown_adjustment", "session_gap", "inconsistent_traded_value", "session_mismatch", "session_incomplete"}
-            for result in (stoch, divergence) for reason in result.reasons
-        )
+        price_errors = {"acquired_after_evaluation", "invalid_snapshot", "non_session_bar", "premature_finality",
+                        "unverified_finality", "stale_provisional", "calendar_unavailable",
+                        "unknown_adjustment", "session_gap", "inconsistent_traded_value", "session_mismatch"}
+        stale = any(reason in ("stale", "session_incomplete") for result in (stoch, divergence) for reason in result.reasons)
+        prices_usable = not any(reason in price_errors for result in (stoch, divergence) for reason in result.reasons)
+        prices_usable = prices_usable and (not stale or (historical_prices and snapshot.candles[-1].finality == "final"))
         series = []
         if prices_usable:
             closes = [bar.close for bar in snapshot.candles]
@@ -99,6 +99,8 @@ class Analysis:
                       "acquired_at": snapshot.as_of.isoformat(),
                       "session": snapshot.candles[-1].date.isoformat(), "finality": snapshot.candles[-1].finality,
                       "adjustment": snapshot.adjustment, "evaluated_at": at.isoformat()}
+        if stale and historical_prices and prices_usable:
+            provenance["historical_prices"] = True
         if data.audit:
             provenance["audit"] = data.audit.model_dump(mode="json")
         if target_session:

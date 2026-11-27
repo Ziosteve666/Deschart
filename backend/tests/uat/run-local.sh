@@ -87,6 +87,8 @@ sql deschart_e2e <<'SQL'
 grant usage on schema auth to authenticated, anon;
 SQL
 for migration in supabase/migrations/*.sql; do sql deschart_e2e < "$migration"; done
+for check in docs/b4/verify_*.sql; do sql deschart_e2e < "$check" >/dev/null; done
+printf 'PASS B4 SQL membership, research and RSI invariants\n'
 docker run -d --name "$postgrest" --network "$prefix" -p 127.0.0.1:55438:3000 \
     -e "PGRST_DB_URI=postgres://deschart_uat_rest@$postgres:5432/deschart_e2e?sslmode=disable" \
     -e PGRST_DB_SCHEMAS=public -e PGRST_DB_ANON_ROLE=anon \
@@ -118,6 +120,7 @@ export DESCHART_PROVIDER=disabled DESCHART_B3_SCAN_LIMIT=5 DESCHART_B3_EOD_ENABL
 npm run lint
 npm run build
 
+export DESCHART_B7_PAYMENT_MODE=SANDBOX DESCHART_B7_MIDTRANS_SERVER_KEY="SB-Mid-server-uat-$(openssl rand -hex 16)"
 started_at="$(node -p 'Date.now()')"
 (cd backend && exec "$UAT_PYTHON" -m uvicorn fixture_server:fixture_app --app-dir tests/uat --factory \
     --host 127.0.0.1 --port 55440) > "$work/uvicorn.log" 2>&1 &
@@ -125,10 +128,30 @@ server_pid=$!
 wait_http http://127.0.0.1:55440/healthz
 ready_at="$(node -p 'Date.now()')"
 printf 'Startup to first successful health probe: %s ms\n' "$((ready_at - started_at))"
-if ! node backend/tests/uat/browser.mjs; then
+if [ "${DESCHART_UAT_SQL_ONLY:-0}" != 1 ] && ! node backend/tests/uat/browser.mjs; then
     tail -30 "$work/uvicorn.log" | sed -E 's/([?&]code=)[^ &"]+/\1[redacted]/g'
     exit 1
 fi
+if [ "${DESCHART_UAT_BASELINE_ONLY:-0}" != 1 ]; then
+    (cd backend && DESCHART_B3_TEST_DSN="$DESCHART_B3_DATABASE_URL" env \
+        -u DESCHART_B4_ENABLED -u DESCHART_B3_UAT -u DESCHART_B3_PROVIDER -u DESCHART_B3_SCAN_LIMIT \
+        -u DESCHART_B7_PAYMENT_MODE -u DESCHART_B7_MIDTRANS_SERVER_KEY \
+        "$UAT_PYTHON" -m pytest -q --tb=short)
+fi
+docker exec "$postgres" pg_dump -U postgres -d deschart_e2e --format=custom > "$work/deschart.dump"
+docker exec "$postgres" createdb -U postgres deschart_restore
+docker exec -i "$postgres" pg_restore -U postgres --exit-on-error -d deschart_restore < "$work/deschart.dump"
+sql deschart_restore <<'SQL'
+do $$
+begin
+    if to_regclass('public.b7_chart_images') is null or not exists (select 1 from deschart_operations.eod_control)
+        or not exists (select 1 from public.b4_memberships where is_admin) then
+        raise exception 'DESCHART backup restore check failed';
+    end if;
+end;
+$$;
+SQL
+printf 'PASS local PostgreSQL backup and restore\n'
 ps -p "$server_pid" -o rss,%cpu,etime
 awk '/DESCHART scan manual / { print }' "$work/uvicorn.log"
 sql deschart_e2e <<'SQL'
@@ -136,5 +159,6 @@ select pg_database_size(current_database()) as local_database_bytes,
        (select count(*) from pg_stat_activity where backend_type='client backend'
            and datname=current_database()) as local_client_connections,
        (select sum(pg_column_size(candles)) from deschart_market.b3_snapshot) as candle_payload_bytes,
-       (select sum(pg_column_size(payload)) from deschart_market.b3_analysis) as analysis_payload_bytes;
+       (select sum(pg_column_size(payload)) from deschart_market.b3_analysis) as analysis_payload_bytes,
+       (select coalesce(sum(octet_length(png_base64)),0) from public.b7_chart_images) as chart_base64_bytes;
 SQL

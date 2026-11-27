@@ -1,4 +1,5 @@
 """Same-origin B3 API. Read access is limited to an explicitly enabled dataset."""
+import json
 import logging
 import os
 import re
@@ -9,8 +10,8 @@ from threading import BoundedSemaphore
 from uuid import UUID
 
 import psycopg
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
-from pydantic import ValidationError
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict, ValidationError
 from anyio import create_task_group, to_thread
 
 from app.market_data.models import normalize
@@ -20,7 +21,10 @@ from .database import verify_database
 from .jobs import JOB_LABELS, OUTCOME_LABELS, Coordinator, job_view, recent_sessions
 from .market import FixtureProvider, ProviderFailure, configured_provider
 from .store import JobConflict, PostgresStore
-from app.b6.csv_source import PersonalCsvProvider
+from app.b6.csv_source import MAX_BUNDLE, PersonalCsvProvider
+from app.b7.database import audit
+from app.b7.http import admin_identity, bounded_json
+from app.b7.market import ImportedCsvProvider, import_bundle
 
 LOG = logging.getLogger(__name__)
 
@@ -41,8 +45,13 @@ def authorized(header: str | None, token: str | None):
         raise HTTPException(401, "Kode akses pemindaian tidak cocok.")
 
 
-def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixture_eod=False, accounts=None) -> APIRouter:
-    provider = configured_provider() if provider is None else provider
+class EodControl(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    paused: bool
+
+
+def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixture_eod=False, accounts=None, operations=None) -> APIRouter:
+    provider = configured_provider(operations) if provider is None else provider
     dsn = os.getenv("DESCHART_B3_DATABASE_URL") or os.getenv("DESCHART_DATABASE_URL")
     store = PostgresStore(dsn) if store is None and dsn else store
     if limit is None:
@@ -75,8 +84,18 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
     if test_fixture_eod and (uat or not isinstance(provider, FixtureProvider)):
         raise ValueError("Fixture Auto EOD override is for isolated fixture tests")
     eod_enabled = eod_enabled or test_fixture_eod
+    def eod_allowed():
+        if not eod_enabled:
+            return False
+        if operations:
+            with operations.connection() as conn:
+                record = conn.execute("select paused from eod_control").fetchone()
+                return bool(record and not record["paused"])
+        return True
+
     coordinator = Coordinator(provider, store, limit, eod_enabled=eod_enabled,
-                              owner_settings=accounts is not None, full_universe=accounts is not None) if provider and store else None
+                              owner_settings=accounts is not None, full_universe=accounts is not None,
+                              eod_allowed=eod_allowed) if provider and store else None
     profile_slots = BoundedSemaphore(2)
 
     def resume_on_startup():
@@ -88,15 +107,19 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
                         coordinator.work(pending_scope)
                     elif pending_scope:
                         store.fail_replaced_account_scope(pending_scope)
-                    elif eod_enabled:
+                    elif eod_allowed():
                         coordinator.work(coordinator.scope)
                 else:
                     coordinator.work(coordinator.scope, startup=True)
-        except (ProviderFailure, psycopg.Error) as exc:
+        except (ProviderFailure, HTTPException, psycopg.Error) as exc:
             LOG.warning("DESCHART scan recovery deferred (%s)", type(exc).__name__)
 
     @asynccontextmanager
     async def lifespan(_app):
+        if os.getenv("RENDER") == "true" and accounts:
+            if not operations:
+                raise RuntimeError("B7 requires the dedicated TLS database login on Render")
+            await to_thread.run_sync(operations.verify_schema)
         if uat or (personal_csv and os.getenv("RENDER") == "true"):
             await to_thread.run_sync(verify_database, dsn)
             if accounts and not await to_thread.run_sync(store.current_rsi_settings):
@@ -199,7 +222,8 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
             at = provider.clock if isinstance(provider, FixtureProvider) else datetime.now(timezone.utc)
             if not data.matches(universe, symbol):
                 raise ProviderFailure("invalid_snapshot")
-            return {**analysis.run(data, at, calendar=universe.feed.calendar if universe.feed else None),
+            return {**analysis.run(data, at, calendar=universe.feed.calendar if universe.feed else None,
+                                  historical_prices=personal_csv),
                     "mode": universe.mode, "archived": False}
         except ProviderFailure as exc:
             code = str(exc)
@@ -214,6 +238,13 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
         finally:
             profile_slots.release()
 
+    def authorize_eod(authorization):
+        if not eod_enabled:
+            raise HTTPException(404, "Auto EOD belum diaktifkan.")
+        authorized(authorization, os.getenv("DESCHART_B3_EOD_TOKEN"))
+        if not eod_allowed():
+            raise HTTPException(404, "Auto EOD sedang dijeda.")
+
     def submit(kind, background, authorization, session, retry=None, user_id=None):
         manual_token = os.getenv("DESCHART_B3_SCAN_TOKEN")
         eod_token = os.getenv("DESCHART_B3_EOD_TOKEN")
@@ -222,7 +253,10 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
         if not (kind == "manual" and user_id):
             if manual_token and eod_token and secrets.compare_digest(manual_token.encode(), eod_token.encode()):
                 raise HTTPException(503, "Akses Manual Scan dan Auto EOD belum disiapkan terpisah.")
-            authorized(authorization, manual_token if kind == "manual" else eod_token)
+            if kind == "eod":
+                authorize_eod(authorization)
+            else:
+                authorized(authorization, manual_token)
         service, universe, now = scans()
         days = eligible_sessions(universe, now)
         if not days or (session is not None and session not in days):
@@ -367,9 +401,7 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
 
     @router.get("/eod/jobs/{job_id}")
     def eod_job(job_id: UUID, background: BackgroundTasks, authorization: str | None = Header(default=None)):
-        if not eod_enabled:
-            raise HTTPException(404, "Auto EOD belum diaktifkan.")
-        authorized(authorization, os.getenv("DESCHART_B3_EOD_TOKEN"))
+        authorize_eod(authorization)
         service, universe, _ = scans()
         try:
             job = store.job(universe.scope, job_id)
@@ -383,9 +415,7 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
 
     @router.get("/eod/plan")
     def eod_plan(authorization: str | None = Header(default=None)):
-        if not eod_enabled:
-            raise HTTPException(404, "Auto EOD belum diaktifkan.")
-        authorized(authorization, os.getenv("DESCHART_B3_EOD_TOKEN"))
+        authorize_eod(authorization)
         _, universe, now = scans()
         days = eligible_sessions(universe, now)
         if not days:
@@ -401,23 +431,100 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
         )), None)
         return {"current": days[0], "catch_up": catch_up if universe.feed else None}
 
-    @router.get("/eod")
-    def eod_status(_user: UUID | None = Depends(research_user)):
-        _, universe, now = scans()
-        days = eligible_sessions(universe, now)
+    def eod_report(universe, days, *, details=False):
+        effective = eod_allowed()
         try:
             history, completed = store.eod_status(universe.scope)
         except psycopg.Error:
             raise HTTPException(503, "Riwayat Auto EOD belum dapat dibaca.") from None
         attempted = {job["session"] for job in history}
         return {
-            "mode": universe.mode, "enabled": eod_enabled, "expected_session": days[0] if days else None,
-            "missed_sessions": [day for day in days if day not in attempted] if eod_enabled else [],
+            "mode": universe.mode, "enabled": effective, "expected_session": days[0] if days else None,
+            "missed_sessions": [day for day in days if day not in attempted] if effective else [],
             "incomplete_sessions": [job["session"] for job in history
                                     if job["session"] in days and job["status"] in ("partial", "incomplete", "failed")],
             "last_completed_session": completed["session"] if completed else None,
             "last_successful_update": completed["published_at"] if completed else None,
-            "history": [{**job, "label": JOB_LABELS[job["status"]]} for job in history],
+            "history": [{**job, "label": JOB_LABELS[job["status"]],
+                         "outcomes": job_view(job_details, job_details["outcomes"])["outcomes"] if job_details else []}
+                        for job in history[:4] if (job_details := store.job(universe.scope, job["id"]))]
+                       if details else [{**job, "label": JOB_LABELS[job["status"]]} for job in history],
         }
+
+    @router.get("/eod")
+    def eod_status(_user: UUID | None = Depends(research_user)):
+        _, universe, now = scans()
+        return eod_report(universe, eligible_sessions(universe, now))
+
+    if accounts and operations:
+        def admin(authorization: str | None = Header(default=None)):
+            return admin_identity(accounts, authorization)
+
+        @router.get("/admin/operations")
+        def operations_status(actor=Depends(admin)):
+            with operations.connection() as conn:
+                operations.require_admin(conn, actor)
+                csv_record = conn.execute("select imported_at from csv_bundles where user_id=%s", (actor,)).fetchone()
+            can_import = isinstance(provider, ImportedCsvProvider) and actor == operations.owner_id
+            result = {
+                "source": None, "mode": "personal_csv" if personal_csv else os.getenv("DESCHART_B3_PROVIDER", "disabled"),
+                "notice": None, "can_import": can_import, "scan_limit": limit, "manual": None,
+                "eod_configured": eod_enabled, "eod": {"enabled": False, "history": []},
+                "eod_notice": ("Penjadwal eksternal harus dikonfigurasi secara terpisah." if eod_enabled
+                               else "Auto EOD nonaktif. Diperlukan sumber berlisensi, candle final, dan verifikasi hosted."),
+                "last_import": csv_record["imported_at"] if csv_record else None,
+            }
+            if personal_csv and not can_import:
+                result["notice"] = "Sumber CSV privat hanya tersedia untuk pemilik."
+                return result
+            try:
+                universe, now = data_source()
+            except HTTPException as exc:
+                result["notice"] = exc.detail
+                return result
+            days = eligible_sessions(universe, now)
+            result.update(source=universe.source, mode=universe.mode, updated_at=universe.updated_at,
+                          revision=universe.revision, symbols=len(universe.symbols), scan_notice=capacity_notice(universe),
+                          expected_session=days[0] if days else None, gaps=universe.gaps)
+            if personal_csv:
+                result.update(provider.coverage())
+            if store:
+                try:
+                    last = store.job(account_scope(universe.scope, actor))
+                    result["manual"] = job_view(last, last["outcomes"]) if last else None
+                    result["eod"] = eod_report(universe, days, details=True)
+                except psycopg.Error:
+                    raise HTTPException(503, "Riwayat operasi pemindaian belum dapat dibaca.") from None
+            return result
+
+        @router.put("/admin/eod")
+        def change_eod(body: EodControl, actor=Depends(admin)):
+            with operations.connection() as conn:
+                operations.require_admin(conn, actor)
+                if not body.paused and not eod_enabled:
+                    raise HTTPException(409, "Auto EOD belum memenuhi syarat runtime.")
+                previous = conn.execute("select paused from eod_control for update").fetchone()
+                row = conn.execute("update eod_control set paused=%s,updated_at=now() returning paused,updated_at",
+                                   (body.paused,)).fetchone()
+                if previous["paused"] != row["paused"]:
+                    audit(conn, actor, "scan.eod_control", "Auto EOD", before=previous, after=row)
+            return {"enabled": eod_allowed(), **row}
+
+        @router.post("/admin/csv", status_code=201)
+        async def upload_csv(request: Request, actor=Depends(admin)):
+            with operations.connection() as conn:
+                operations.require_admin(conn, actor)
+            if not isinstance(provider, ImportedCsvProvider):
+                raise HTTPException(409, "Aktifkan sumber CSV privat di server untuk mengimpor data.")
+            if actor != operations.owner_id:
+                raise HTTPException(403, "Impor CSV hanya tersedia untuk pemilik terverifikasi.")
+            contents = await bounded_json(request, MAX_BUNDLE)
+            if contents.get("permission_confirmed") is not True or not isinstance(contents.get("bundle"), dict):
+                raise HTTPException(422, "Konfirmasi hak penggunaan dan metadata CSV diperlukan.")
+            try:
+                raw = json.dumps(contents["bundle"], ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+            except (ValueError, UnicodeError, RecursionError):
+                raise HTTPException(422, "Format data belum valid.") from None
+            return await to_thread.run_sync(import_bundle, provider, raw, actor, limit)
 
     return router

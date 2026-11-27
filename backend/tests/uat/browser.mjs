@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID, createHmac } from 'node:crypto';
+import { randomUUID, createHmac, createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
@@ -172,7 +172,7 @@ try {
     memberAuth = await credentials(member);
   });
 
-  await step('owner role, Free/Trial, ordinary Headquarter denial and no checkout', async () => {
+  await step('owner role, Free/Trial, ordinary Headquarter denial and empty catalog', async () => {
     await login(owner, email, password);
     ownerAuth = await credentials(owner);
     const owns = await (await api('/api/b4/membership', ownerAuth.access_token)).json();
@@ -191,7 +191,8 @@ try {
     await member.goto(`${base}/headquarter`);
     assert.equal(await member.getByRole('heading', { name: 'Developer Headquarter' }).count(), 0);
     await owner.goto(`${base}/membership/checkout`);
-    await owner.getByText('Pembayaran dan penukaran voucher VIP belum tersedia.').waitFor();
+    await owner.getByText('Pilih paket aktif dari halaman Keanggotaan.').waitFor();
+    assert.equal((await api('/api/b7/admin/overview', memberAuth.access_token)).status, 403);
   });
 
   await step('home search and observable empty/loading/rate limit/retry states', async () => {
@@ -262,9 +263,14 @@ try {
     await owner.getByText(/Gambar baru dibuat/).waitFor();
     await owner.getByRole('button', { name: 'Simpan Gambar' }).click();
     await owner.getByText('Gambar tersimpan di akun.', { exact: true }).waitFor();
+    await owner.getByRole('button', { name: 'Simpan Foto Grafik' }).click();
+    await owner.getByText('Foto grafik tersimpan di Catatan.', { exact: true }).waitFor();
     await owner.reload();
     await owner.getByText('1 gambar tersimpan di akun').waitFor();
     await owner.getByRole('button', { name: /Catatan|Notes/i }).click();
+    await owner.getByRole('img', { name: 'Foto grafik tersimpan untuk UATA' }).waitFor();
+    await until(() => owner.getByRole('img', { name: 'Foto grafik tersimpan untuk UATA' }).evaluate(img => img.complete && img.naturalWidth > 0),
+      'PNG received from storage is not readable');
     await until(async () => await owner.getByLabel('Catatan analisis untuk UATA').inputValue() === 'Catatan pribadi B6',
       'Saved note did not reappear');
     await owner.goto(`${base}/watchlist`);
@@ -279,8 +285,12 @@ try {
     const cross = await restRequest(`/b4_research?user_id=eq.${ownerAuth.user.id}`, memberAuth.access_token);
     assert.equal(cross.status, 200);
     assert.deepEqual(await cross.json(), []);
+    const images = await restRequest(`/b7_chart_images?user_id=eq.${ownerAuth.user.id}`, memberAuth.access_token);
+    assert.equal(images.status, 200);
+    assert.deepEqual(await images.json(), []);
     await owner.goto(`${base}/headquarter`);
     await owner.getByRole('heading', { name: 'Developer Headquarter' }).waitFor();
+    await owner.getByRole('button', { name: 'Pengaturan RSI', exact: true }).click();
     await owner.getByLabel('Periode RSI', { exact: true }).fill('14');
     await owner.getByRole('button', { name: 'Simpan Periode' }).click();
     await owner.getByText(/Periode RSI 14 tersimpan/).waitFor();
@@ -291,6 +301,41 @@ try {
     assert.notEqual(archived.settings.rsi_owner_revision, current.settings.rsi_owner_revision);
     await owner.goto(`${base}/corporate-actions`);
     await owner.getByText(/Agenda resmi emiten belum tersedia|Agenda Corporate Actions belum tersedia/i).first().waitFor();
+  });
+
+  await step('Headquarter tabs, persistent pricing and administrative audit', async () => {
+    await owner.goto(`${base}/headquarter`);
+    const nav = owner.getByRole('navigation', { name: 'Navigasi Headquarter' });
+    await nav.getByRole('button', { name: 'Harga VIP', exact: true }).click();
+    await owner.getByRole('button', { name: 'Tambah paket VIP' }).click();
+    await owner.getByLabel('Nama paket').fill('VIP UAT Browser');
+    await owner.getByLabel('Harga dalam IDR').fill('55000');
+    await owner.getByLabel('Tersedia untuk dibeli').check();
+    await owner.getByRole('button', { name: 'Simpan paket' }).click();
+    await owner.getByText('Paket VIP tersimpan.').waitFor();
+    await owner.reload();
+    await nav.getByRole('button', { name: 'Harga VIP', exact: true }).click();
+    await owner.getByText('VIP UAT Browser', { exact: true }).waitFor();
+    await nav.getByRole('button', { name: 'Voucher Diskon', exact: true }).click();
+    await owner.getByRole('button', { name: 'Tambah voucher' }).click();
+    await owner.getByLabel('Kode voucher', { exact: true }).fill('BROWSER20');
+    await owner.getByLabel('Diskon (%)', { exact: true }).fill('20');
+    await owner.getByLabel('Kedaluwarsa (WIB)').fill('2027-12-30T12:00');
+    await owner.getByLabel('Voucher aktif').check();
+    await owner.getByRole('button', { name: 'Simpan voucher' }).click();
+    await owner.getByText('Voucher tersimpan.').waitFor();
+    for (const [tab, heading] of [
+      ['Pengguna & Keanggotaan', 'Pengguna & Keanggotaan'], ['Voucher VIP Gratis', 'Voucher VIP Gratis'],
+      ['Pembayaran', 'Catatan Pembayaran'], ['Log Audit', 'Log Audit'], ['Scan & Data', 'Sumber data dan Manual Scan'],
+    ]) {
+      await nav.getByRole('button', { name: tab, exact: true }).click();
+      await owner.getByRole('heading', { name: heading, exact: true }).waitFor();
+      if (tab === 'Log Audit') {
+        await owner.getByText(/voucher.save/).waitFor();
+        await owner.getByText(/rsi.revised/).waitFor();
+      }
+      if (tab === 'Scan & Data') await owner.getByText(/Auto EOD nonaktif/).waitFor();
+    }
   });
 
   await step('mobile menu, results, chart, and page widths', async () => {
@@ -306,6 +351,11 @@ try {
       assert(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2));
       await mobile.goto(base + profilePath);
       await mobile.locator('canvas').first().waitFor();
+      await mobile.goto(`${base}/headquarter`);
+      await mobile.getByRole('navigation', { name: 'Navigasi Headquarter' }).getByRole('button', { name: 'Harga VIP' }).click();
+      await mobile.getByText('VIP UAT Browser', { exact: true }).waitFor();
+      await mobile.goto(`${base}/membership`);
+      await mobile.getByText('VIP UAT Browser', { exact: true }).waitFor();
       assert(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2));
     } finally {
       await mobileContext.close();
@@ -333,6 +383,36 @@ with psycopg.connect(os.environ["DESCHART_B6_TEST_ADMIN_DSN"]) as conn:
     assert(!refresh.ok, 'Refresh token survived logout');
     await owner.goto(`${base}/home`);
     await owner.waitForURL(/\/login/);
+    assert.deepEqual(pageErrors, []);
+  });
+  await step('checkout with mocked Midtrans, verified VIP and payment history', async () => {
+    await member.goto(`${base}/membership`);
+    await member.getByRole('link', { name: 'Pilih paket' }).click();
+    await member.getByLabel('Voucher diskon', { exact: true }).fill('BROWSER20');
+    await member.getByRole('button', { name: 'Terapkan voucher' }).click();
+    await member.getByText('Voucher BROWSER20 diterapkan.').waitFor();
+    await member.getByRole('button', { name: 'Buat pesanan Sandbox' }).click();
+    await member.getByRole('link', { name: 'Buka Midtrans Sandbox' }).waitFor();
+    assert.match(await member.getByRole('link', { name: 'Buka Midtrans Sandbox' }).getAttribute('href'), /local-uat$/);
+    const order = new URL(member.url()).searchParams.get('order');
+    const data = await (await api(`/api/b7/orders/${order}`, memberAuth.access_token)).json();
+    assert.equal(data.gross, 44000);
+    assert.equal(data.status, 'pending');
+    const merchant = 'dc-' + order.replaceAll('-', '');
+    const gross = '44000.00';
+    const signature = createHash('sha512').update(merchant + '200' + gross + process.env.DESCHART_B7_MIDTRANS_SERVER_KEY).digest('hex');
+    const started = performance.now();
+    const response = await fetch(`${base}/api/b7/payments/midtrans/notification`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ order_id: merchant, status_code: '200', gross_amount: gross, signature_key: signature }),
+    });
+    assert.equal(response.status, 204);
+    console.log(JSON.stringify({ mockWebhookMs: Math.round(performance.now() - started) }));
+    await member.getByRole('button', { name: 'Periksa status pembayaran' }).click();
+    await member.getByText('Lunas · Midtrans Sandbox').waitFor();
+    await member.goto(`${base}/membership`);
+    await member.getByText('VIP Aktif', { exact: true }).waitFor();
+    await member.getByRole('link', { name: 'Lihat transaksi' }).waitFor();
     assert.deepEqual(pageErrors, []);
   });
 } finally {

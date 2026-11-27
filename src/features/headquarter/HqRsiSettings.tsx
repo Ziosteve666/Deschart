@@ -68,10 +68,6 @@ export function HqRsiSettings() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-5">
-      <header>
-        <h1 className="text-2xl font-bold tracking-tight text-[#223042]">Developer Headquarter</h1>
-        <p className="mt-1 text-sm text-[#617287]">Konfigurasi analisis RSI Wilder</p>
-      </header>
       <GlassPanel strong className="space-y-4 p-5 sm:p-6">
         <h2 className="font-semibold text-[#223042]">Periode RSI</h2>
         <p className="text-sm text-[#4E6178]">

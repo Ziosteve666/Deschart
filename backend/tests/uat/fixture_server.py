@@ -1,5 +1,6 @@
 """Local UAT bridge to actual GoTrue and PostgREST. Never used by the web build."""
 import httpx
+from threading import Lock
 
 from app.main import create_app
 
@@ -19,5 +20,28 @@ def forward(request):
     )
 
 
+def mock_midtrans():
+    orders = {}
+    lock = Lock()
+
+    def handle(request):
+        import json
+        if request.method == "POST":
+            order = json.loads(request.content)["transaction_details"]
+            with lock:
+                orders[order["order_id"]] = order["gross_amount"]
+            return httpx.Response(201, json={"redirect_url": "https://app.sandbox.midtrans.com/snap/local-uat"})
+        merchant_id = request.url.path.split("/")[2]
+        with lock:
+            gross = orders.get(merchant_id)
+        if gross is None:
+            return httpx.Response(404, json={"status_code": "404"})
+        return httpx.Response(200, json={"order_id": merchant_id, "transaction_id": "uat-" + merchant_id,
+                                        "gross_amount": f"{gross}.00", "currency": "IDR",
+                                        "transaction_status": "settlement"})
+
+    return httpx.MockTransport(handle)
+
+
 def fixture_app():
-    return create_app(auth_transport=httpx.MockTransport(forward))
+    return create_app(auth_transport=httpx.MockTransport(forward), payment_transport=mock_midtrans())
