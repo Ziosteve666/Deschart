@@ -18,6 +18,19 @@ Cabang `feat/deschart-b7-b8-final-integration`. Commit aplikasi B7 `7d5f713ff0f3
 | N · Performa | Data lokal dan metrik B3 tersedia di bawah. Pengukuran pada B7 hosted masih terblokir. |
 | O · Penerimaan | Alur lokal yang diuji lulus. Status owner UAT hosted dan produksi tetap NO-GO. |
 
+## Status rilis
+
+| Pemeriksaan | Status |
+| --- | --- |
+| CODE COMPLETE | Implementasi B7 dan skrip smoke UAT B8 tersedia pada cabang kerja. |
+| LOCAL VERIFIED | Lulus. Backend, SQL, desktop dan mobile. |
+| HOSTED VERIFIED | Terblokir. Deploy dan UAT B7 hosted belum berjalan. |
+| REAL DATA VERIFIED | Terblokir. CSV IDX asli yang berizin belum tersedia. |
+| PAYMENT SANDBOX VERIFIED | Terblokir. Bukti lokal memakai mock. |
+| AUTO EOD VERIFIED | Logika lokal teruji. Eksekusi hosted dengan feed nyata terblokir. |
+| OWNER UAT READY | NO-GO untuk pengujian hosted pemilik. |
+| PRODUCTION READY | NO-GO. |
+
 ## Menu yang lulus lokal
 
 - **Login, Daftar, Lupa Kata Sandi, Akun** masing-masing memakai Supabase Auth, dengan konfirmasi dan reset dikirim melalui SMTP lokal. Tes mencakup sesi, pencabutan sesi, akun pemilik, akun Free, dan trial satu kali selama 72 jam.
@@ -30,7 +43,7 @@ Cabang `feat/deschart-b7-b8-final-integration`. Commit aplikasi B7 `7d5f713ff0f3
 ## Uji dan pengukuran
 
 - Regresi lengkap lokal mencatat **123 tes backend lulus**, 12 kelompok browser lulus, tiga skrip SQL B4 lulus, backup/restore PostgreSQL lulus, dan build serta lint lulus. Verifikasi backend/SQL setelah perubahan pemeriksaan token EOD kembali mencatat **123 lulus**.
-- Browser fixture menguji sesi **26 November 2026** dengan UATA, UATB, UATC, UATD dan UATE. Manual Scan **selesai sebagian** dengan 3 berhasil, 1 dilewati, 1 tidak tersedia, dan 0 gagal. CPU scan backend sekitar 0,10 detik waktu jalan pada sampel ini. Browser menerima hasil sekitar 407 ms.
+- Browser fixture menguji sesi **26 November 2026** dengan UATA, UATB, UATC, UATD dan UATE. Manual Scan **selesai sebagian** dengan 3 berhasil, 1 dilewati, 1 tidak tersedia, dan 0 gagal. Durasi scan backend sekitar 0,10 detik pada sampel ini. Browser menerima hasil sekitar 407 ms.
 - Uji parser dan alur privat memakai **BBCA.JK, BBRI.JK, TLKM.JK dengan candle sintetis**, sesi akhir **26 November 2026**. Manual Scan terpisah memberi 1 berhasil dan 2 belum tersedia karena likuiditas kurang lengkap dan sesi penutupan yang belum ada. Tidak ada file asli berizin yang tersedia untuk diuji.
 - Checkout browser memakai harga Rp55.000 dan diskon 20% dengan IDR final Rp44.000. Callback sandbox tiruan memerlukan sekitar 33 ms dalam satu pengukuran lokal. Tes API mencakup nominal salah, pengguna salah, tanda tangan salah, callback ganda dan berurutan terbalik, status terlambat, gagal, expiry, refund, serta recovery. Transaksi pada Midtrans Sandbox eksternal belum tersedia.
 - Stack lokal siap dalam sekitar 1,06 detik, dengan proses web sekitar 81 MiB RSS dan 10,8% CPU pada pengukuran akhir runner, enam koneksi DB saat probe, dan DB uji 11,0 MB. PNG fixture memuat sekitar 100 kB base64. CSV tidak membuka koneksi ke penyedia pasar. Vite masih melaporkan chunk utama sekitar 837 kB sebelum gzip dan peringatan loader. TestClient memunculkan satu peringatan deprekasi.
