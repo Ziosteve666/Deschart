@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const base = 'https://deschart-cp1.onrender.com';
+const publicOnly = process.argv.includes('--public-only');
 const expectedSha = process.env.DESCHART_HOSTED_SHA;
 const playwright = process.env.UAT_PLAYWRIGHT;
 const ownerEmail = process.env.DESCHART_HOSTED_OWNER_EMAIL;
@@ -13,19 +14,20 @@ const memberPassword = process.env.DESCHART_HOSTED_MEMBER_PASSWORD;
 const ticker = process.env.DESCHART_HOSTED_TICKER?.trim().toUpperCase().replace(/\.JK$/, '');
 const runScan = process.env.DESCHART_HOSTED_RUN_SCAN === '1';
 const claimTrial = process.env.DESCHART_HOSTED_CLAIM_TRIAL === '1';
-assert(playwright && /^[a-f0-9]{40}$/.test(expectedSha ?? ''), 'Set UAT_PLAYWRIGHT and DESCHART_HOSTED_SHA.');
-assert(ownerEmail && ownerPassword && memberEmail && memberPassword && ownerEmail !== memberEmail,
-  'Set separate verified owner and UAT member credentials through the secret manager.');
-assert(!ticker || /^[A-Z0-9]{2,6}$/.test(ticker), 'Invalid UAT ticker.');
-assert(!runScan || ticker, 'Set DESCHART_HOSTED_TICKER before requesting a scan.');
+assert(/^[a-f0-9]{40}$/.test(expectedSha ?? ''), 'Set DESCHART_HOSTED_SHA to the live commit.');
 
 async function api(path, token, { method = 'GET', json, timeout = 10_000 } = {}) {
-  return fetch(base + path, {
-    method, redirect: 'error', signal: AbortSignal.timeout(timeout),
-    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(json ? { 'Content-Type': 'application/json' } : {}) },
-    ...(json ? { body: JSON.stringify(json) } : {}),
-  });
+  try {
+    return await fetch(base + path, {
+      method, redirect: 'error', signal: AbortSignal.timeout(timeout),
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(json ? { 'Content-Type': 'application/json' } : {}) },
+      ...(json ? { body: JSON.stringify(json) } : {}),
+    });
+  } catch (error) {
+    console.error(`BLOCKED hosted request ${method} ${path} (${error.cause?.code || error.name}).`);
+    process.exit(2);
+  }
 }
 
 async function read(path, token) {
@@ -43,9 +45,35 @@ console.log('PASS health request', { elapsedMs: Math.round(performance.now() - c
 const version = await read('/api/version');
 assert.equal(version.application_release, 'B7');
 assert.equal(version.git_sha, expectedSha);
-assert.equal((await api('/api/b4/session')).status, 401);
-assert.equal((await api('/api/b7/admin/overview')).status, 401);
-console.log('PASS deployed SHA and anonymous authorization');
+for (const path of ['/', '/login', '/signup', '/forgot-password', '/reset-password']) {
+  const page = await api(path);
+  assert.equal(page.status, 200, `${path} page HTTP response.`);
+  assert.match(await page.text(), /<html[\s>]/i, `Expected an HTML document at ${path}.`);
+}
+for (const path of ['/api/b4/session', '/api/b4/membership', '/api/b3/status', '/api/b7/catalog',
+  '/api/b7/admin/overview']) {
+  assert.equal((await api(path)).status, 401, `Anonymous access to ${path}.`);
+}
+assert.equal((await api('/api/b4/session', 'uat-invalid-bearer')).status, 401, 'Invalid bearer handling.');
+assert.equal((await api('/api/b3/eod/trigger', undefined, { method: 'POST' })).status, 404, 'Auto EOD must be off.');
+const unsignedWebhook = await api('/api/b7/payments/midtrans/notification', undefined, { method: 'POST', json: {} });
+assert([401, 404].includes(unsignedWebhook.status), 'The unsigned webhook must be rejected.');
+console.log('PASS deployed SHA and anonymous authorization, landing page, Auto EOD off and unsigned webhook denial');
+
+if (publicOnly) {
+  console.log('Public checks complete. Authenticated checks require a separate full run.');
+  process.exit(0);
+}
+if (!ownerEmail || !ownerPassword || !memberEmail || !memberPassword || ownerEmail === memberEmail) {
+  console.error('BLOCKED authenticated UAT. Set separate verified owner and UAT member credentials through the secret manager.');
+  process.exit(2);
+}
+if (!playwright) {
+  console.error('BLOCKED browser UAT. Set UAT_PLAYWRIGHT to the absolute path to Playwright index.mjs.');
+  process.exit(2);
+}
+assert(!ticker || /^[A-Z0-9]{2,6}$/.test(ticker), 'Invalid UAT ticker.');
+assert(!runScan || ticker, 'Set DESCHART_HOSTED_TICKER before requesting a scan.');
 
 const { chromium, devices } = await import(pathToFileURL(playwright).href);
 const browser = await chromium.launch({

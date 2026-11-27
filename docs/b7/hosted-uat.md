@@ -19,6 +19,14 @@ Daftar memakai email yang dikendalikan pemilik dan selesaikan konfirmasi email. 
 
 ## UAT hosted
 
+Jika akun uji belum tersedia, jalankan pemeriksaan HTTP publik dari root repo.
+
+```sh
+DESCHART_HOSTED_SHA=SHA_DEPLOYMENT_LIVE node backend/tests/uat/hosted.mjs --public-only
+```
+
+Ganti placeholder SHA dengan commit Render yang berstatus Live. Pemeriksaan publik mencakup kesehatan, SHA, halaman awal dan rute Auth, penolakan token yang tidak valid, endpoint privat tanpa sesi, Auto EOD OFF, dan penolakan webhook tanpa tanda tangan. Pemeriksaan publik dapat dijalankan tanpa Playwright. Pada lingkungan dengan proxy bawaan, tambahkan opsi Node `--use-env-proxy`. Kode keluar 2 menandakan akses jaringan atau prasyarat akun/browser terblokir. Regresi runner dapat diperiksa dengan `node --test backend/tests/uat/hosted.test.mjs`.
+
 Jalankan `node backend/tests/uat/hosted.mjs` dari lingkungan yang dapat menjangkau Render dan Supabase. Siapkan path Playwright melalui `UAT_PLAYWRIGHT`, SHA commit aplikasi melalui `DESCHART_HOSTED_SHA`, dan empat secret sementara melalui secret manager. Variabelnya `DESCHART_HOSTED_OWNER_EMAIL`, `DESCHART_HOSTED_OWNER_PASSWORD`, `DESCHART_HOSTED_MEMBER_EMAIL`, dan `DESCHART_HOSTED_MEMBER_PASSWORD`. Gunakan akun standard terverifikasi khusus tes. Set `DESCHART_HOSTED_CLAIM_TRIAL=1` untuk memakai satu kesempatan trial dari akun uji tersebut. Skrip memeriksa health, release, login, persistensi sesi, akses antarperan, tab Headquarter, dan layout mobile. Isi `DESCHART_HOSTED_TICKER` untuk uji profil serta sumber, dan `DESCHART_HOSTED_RUN_SCAN=1` untuk menjalankan Manual Scan yang telah diotorisasi. Pass HTTP dan browser dicatat terpisah. Tes full lokal tetap dijalankan dengan `backend/tests/uat/run-local.sh`.
 
 Selesaikan checklist gated lainnya pada hosted setelah skrip. Uji email registrasi/reset dan trial 72 jam pada akun disposable, konfigurasi harga dan voucher yang disetujui, privasi watchlist/catatan antara dua akun, data riil serta freshness, checkout Sandbox dan status callback yang diverifikasi, Corporate Actions sesuai feed, dan cold start. Batas job 24 tetap berlaku. Auto EOD hanya dapat dibuka setelah izin feed, kalender dan candle final, monitoring performa, scheduler eksternal yang benar-benar tersedia, dan uji hosted lulus. Workflow GitHub Actions terjadwal perlu ditempatkan pada branch default melalui proses terpisah yang berizin. Menjalankan aplikasi dari branch ini tidak mengaktifkan jadwal GitHub.
