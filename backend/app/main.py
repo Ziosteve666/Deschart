@@ -35,10 +35,17 @@ def create_app(dist: Path = DIST, *, auth_transport=None) -> FastAPI:
     def health():
         return {"status": "ok"}
 
+    release_sha = os.getenv("RENDER_GIT_COMMIT", "")
+    if not re.fullmatch(r"[0-9a-f]{40}", release_sha):
+        release_sha = None
+
     @app.get("/api/version")
     def version():
-        return {"api_schema": API_SCHEMA, "engine": ENGINE, "algorithm_config": ALGORITHM_CONFIG,
-                "engine_status": "legacy_unvalidated"}
+        result = {"api_schema": API_SCHEMA, "engine": ENGINE, "algorithm_config": ALGORITHM_CONFIG,
+                  "engine_status": "legacy_unvalidated", "application_release": "B6"}
+        if release_sha:
+            result["git_sha"] = release_sha
+        return result
 
     @app.get("/api/market-data/status")
     def status():

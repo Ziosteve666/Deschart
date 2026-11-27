@@ -212,7 +212,7 @@ export function StockProfilePage() {
               <span>Sesi {formatSession(analysis.provenance.session)}</span>
               {analysis.provenance.adjustment && !['raw', 'unknown'].includes(analysis.provenance.adjustment) &&
                 <span>· Harga historis tersesuaikan</span>}
-              <span>· Terbit {formatWib(analysis.provenance.published_at)}</span>
+              {analysis.provenance.published_at && <span>· Terbit {formatWib(analysis.provenance.published_at)}</span>}
               <span>· Data diterima {formatWib(analysis.provenance.acquired_at)}</span>
               {last?.traded_value_idr != null && <span>· Nilai transaksi {formatTurnoverCompact(last.traded_value_idr)}</span>}
             </div> : stock && <div className="flex flex-wrap items-center gap-2 text-xs text-[#617287]">

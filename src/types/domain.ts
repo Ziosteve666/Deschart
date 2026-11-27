@@ -414,6 +414,7 @@ export interface UserPreferences {
 }
 
 export type MembershipState =
+  | 'OWNER_ACTIVE'
   | 'FREE'
   | 'TRIAL_ACTIVE'
   | 'TRIAL_EXPIRED'

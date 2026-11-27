@@ -20,6 +20,7 @@ from .database import verify_database
 from .jobs import JOB_LABELS, OUTCOME_LABELS, Coordinator, job_view, recent_sessions
 from .market import FixtureProvider, ProviderFailure, configured_provider
 from .store import JobConflict, PostgresStore
+from app.b6.csv_source import PersonalCsvProvider
 
 LOG = logging.getLogger(__name__)
 
@@ -28,6 +29,7 @@ CONFLICTS = {
     "retry_unavailable": "Pemindaian ini tidak dapat diulang untuk sesi sekarang.",
     "paused_eod": "Auto EOD sedang nonaktif dan masih memiliki pekerjaan tertunda.",
     "active_other_source": "Pemindaian lain masih berjalan. Coba lagi setelah selesai.",
+    "personal_archive_full": "Arsip CSV privat sudah mencapai batas penyimpanan. Hubungi operator.",
     "scan_capacity": "Daftar saham melebihi kapasitas pemindaian yang disetujui.",
 }
 
@@ -53,10 +55,15 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
     if uat and limit > 5:
         raise ValueError("Hosted UAT permits at most 5 tickers per scan")
     eod_enabled = enabled("DESCHART_B3_EOD_ENABLED")
-    if eod_enabled and (provider is None or isinstance(provider, FixtureProvider)):
+    personal_csv = isinstance(provider, PersonalCsvProvider)
+    if eod_enabled and (provider is None or isinstance(provider, FixtureProvider) or personal_csv):
         raise ValueError("Auto EOD requires a licensed provider")
+    if personal_csv and (accounts is None or accounts.owner_id is None):
+        raise ValueError("Personal CSV requires a configured owner and Supabase account verification")
     if provider is not None and getattr(provider, "approval", None) and not accounts:
         raise ValueError("Licensed B5 data requires B4 account entitlement")
+    if personal_csv and os.getenv("RENDER") == "true" and store is None:
+        raise ValueError("Hosted Personal CSV requires verified PostgreSQL storage")
     if eod_enabled and getattr(provider, "approval", None) and not enabled("DESCHART_B5_EOD_READY"):
         raise ValueError("B5 Auto EOD requires explicit readiness approval")
     if eod_enabled:
@@ -88,7 +95,7 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
 
     @asynccontextmanager
     async def lifespan(_app):
-        if uat:
+        if uat or (personal_csv and os.getenv("RENDER") == "true"):
             await to_thread.run_sync(verify_database, dsn)
             if accounts and not await to_thread.run_sync(store.current_rsi_settings):
                 raise RuntimeError("B4 requires an initial RSI revision")
@@ -100,6 +107,8 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
     router = APIRouter(prefix="/api/b3", lifespan=lifespan)
 
     def research_user(authorization: str | None = Header(default=None)) -> UUID | None:
+        if personal_csv:
+            return accounts.owner_research(authorization)
         return accounts.research(authorization) if accounts else None
 
     def account_scope(base, user_id):
@@ -228,7 +237,7 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
             job = service.enqueue(kind, session or days[0], retry=retry, scope=scope, universe=universe)
             if job["status"] in ("queued", "running"):
                 background.add_task(service.work, job["scope"])
-            return job_view(job)
+            return job_view(job, job.get("outcomes", ()))
         except JobConflict as exc:
             raise HTTPException(409, CONFLICTS[str(exc)]) from None
         except ProviderFailure as exc:

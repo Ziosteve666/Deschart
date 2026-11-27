@@ -123,6 +123,21 @@ class PostgresStore:
                     if retry:
                         raise JobConflict("scan_cooldown")
                 return previous
+            if universe.mode == "personal_csv" and kind == "manual":
+                saved = conn.execute(
+                    """select * from deschart_market.b3_job where scope=%s and kind='manual'
+                       and session=%s and universe->>'revision'=%s and settings=%s and rules=%s
+                       order by created_at desc limit 1""",
+                    (scope, session, universe.revision, Jsonb(settings), rules),
+                ).fetchone()
+                if saved:
+                    saved["outcomes"] = self.outcomes(conn, saved["id"])
+                    return saved
+                total = conn.execute(
+                    "select count(*) as total from deschart_market.b3_job where scope=%s", (scope,),
+                ).fetchone()["total"]
+                if total >= 365:
+                    raise JobConflict("personal_archive_full")
             if kind == "manual" and universe.feed:
                 recent = conn.execute(
                     """select id from deschart_market.b3_job where kind='manual'
@@ -157,11 +172,14 @@ class PostgresStore:
                 ).fetchone()
             if not row:
                 return None
-            outcomes = conn.execute(
-                """select ticker,status,reason,attempt,analysis_id from deschart_market.b3_outcome
-                   where job_id=%s order by ticker""", (row["id"],),
-            ).fetchall()
-        return {**row, "outcomes": outcomes}
+            return {**row, "outcomes": self.outcomes(conn, row["id"])}
+
+    @staticmethod
+    def outcomes(conn, job_id):
+        return conn.execute(
+            """select ticker,status,reason,attempt,analysis_id from deschart_market.b3_outcome
+               where job_id=%s order by ticker""", (job_id,),
+        ).fetchall()
 
     def current_rsi_settings(self):
         with self.connection() as conn:

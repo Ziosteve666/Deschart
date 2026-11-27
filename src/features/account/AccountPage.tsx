@@ -238,7 +238,7 @@ export function AccountPage() {
           ) : (
             <DemoBadge
               label={
-                membershipState === 'FREE' ? 'FREE' : membershipState === 'TRIAL_ACTIVE'
+                membershipState === 'OWNER_ACTIVE' ? 'PEMILIK' : membershipState === 'FREE' ? 'FREE' : membershipState === 'TRIAL_ACTIVE'
                   ? 'FREE TRIAL'
                   : membershipState === 'SUSPENDED' || membershipState === 'DISABLED'
                     ? 'AKUN DIBATASI'
@@ -247,6 +247,10 @@ export function AccountPage() {
             />
           )}
         </div>
+
+        {membershipState === 'OWNER_ACTIVE' && (
+          <p className="text-sm text-[#355674]">Akses riset pemilik aktif tanpa pembayaran.</p>
+        )}
 
         {membershipState === 'FREE' && (
           <div className="flex flex-wrap items-center gap-3 text-sm text-[#355674]">

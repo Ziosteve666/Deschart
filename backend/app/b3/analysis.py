@@ -95,7 +95,8 @@ class Analysis:
             "label": presentation.divergence_title(event),
         } for event in divergence.items if event.detected_at is not None)
         provenance = {"snapshot_id": data.snapshot_id, "source": snapshot.source, "revision": data.revision,
-                      "published_at": data.published_at.isoformat(), "acquired_at": snapshot.as_of.isoformat(),
+                      "published_at": data.published_at.isoformat() if data.published_at else None,
+                      "acquired_at": snapshot.as_of.isoformat(),
                       "session": snapshot.candles[-1].date.isoformat(), "finality": snapshot.candles[-1].finality,
                       "adjustment": snapshot.adjustment, "evaluated_at": at.isoformat()}
         if data.audit:

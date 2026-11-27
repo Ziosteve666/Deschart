@@ -2,7 +2,7 @@ import { accountHeaders, b4Enabled } from './b4/client';
 import type { OhlcvCandle } from '../types/domain';
 
 export const b3Enabled = b4Enabled || import.meta.env.VITE_DESCHART_B3 === '1';
-export type DataMode = 'fixture' | 'licensed';
+export type DataMode = 'fixture' | 'licensed' | 'personal_csv';
 
 export interface AnalysisCard {
   title: string;
@@ -44,7 +44,7 @@ export interface Provenance {
   source: string;
   revision: string;
   acquired_at: string;
-  published_at: string;
+  published_at: string | null;
   evaluated_at: string;
   session: string;
   finality: 'final' | 'provisional' | 'unknown';

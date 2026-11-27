@@ -31,11 +31,11 @@ class ProviderFailure(Exception):
 
 
 class Universe(Record):
-    mode: Literal["fixture", "licensed"]
+    mode: Literal["fixture", "licensed", "personal_csv"]
     source: str = Field(min_length=1, max_length=100)
     revision: str = Field(min_length=1, max_length=100)
     updated_at: AwareDatetime
-    permission: Literal["synthetic_uat_only", "operator_verified_redistribution"]
+    permission: Literal["synthetic_uat_only", "operator_verified_redistribution", "owner_supplied_personal_use"]
     symbols: tuple[str, ...] = Field(min_length=1, max_length=2000)
     unavailable: tuple[str, ...] = Field(default=(), max_length=2000)
     gaps: tuple[str, ...] = Field(default=(), max_length=50)
@@ -46,10 +46,12 @@ class Universe(Record):
         symbols = (*self.symbols, *self.unavailable)
         if any(normalize(symbol) != symbol for symbol in symbols) or len(set(symbols)) != len(symbols):
             raise ValueError("Universe must contain unique normalized tickers")
-        if (self.mode == "fixture") != (self.permission == "synthetic_uat_only"):
+        required_permission = {"fixture": "synthetic_uat_only", "licensed": "operator_verified_redistribution",
+                               "personal_csv": "owner_supplied_personal_use"}
+        if self.permission != required_permission[self.mode]:
             raise ValueError("Inconsistent source permission")
-        if self.mode == "fixture" and self.feed is not None:
-            raise ValueError("Fixture cannot declare licensed feed metadata")
+        if self.mode != "licensed" and self.feed is not None:
+            raise ValueError("Only a licensed source can declare licensed feed metadata")
         scan_symbols = self.scan_symbols
         if len(scan_symbols) != len(set(scan_symbols)) or not set(scan_symbols).issubset(symbols):
             raise ValueError("Invalid configured scan universe")
@@ -72,16 +74,17 @@ class Universe(Record):
 class MarketData(Record):
     snapshot: MarketSnapshot
     revision: str = Field(min_length=1, max_length=100)
-    published_at: AwareDatetime
+    published_at: AwareDatetime | None
     reference: SessionReference | None = None
     audit: FeedAudit | None = None
 
     @model_validator(mode="after")
     def source_timestamp(self) -> Self:
-        if self.published_at > self.snapshot.as_of:
+        verified_at = self.published_at or self.snapshot.as_of
+        if verified_at > self.snapshot.as_of:
             raise ValueError("Publication after acquisition")
         tail = self.snapshot.candles[-1]
-        published = self.published_at.astimezone(JAKARTA)
+        published = verified_at.astimezone(JAKARTA)
         if published.date() < tail.date:
             raise ValueError("Publication before latest session")
         if tail.finality == "final" and tail.date > expected_last_candle_date(published):
@@ -91,6 +94,8 @@ class MarketData(Record):
     def matches(self, universe: Universe, symbol: str) -> bool:
         if self.snapshot.ticker != symbol or self.snapshot.source != universe.source:
             return False
+        if universe.mode == "personal_csv":
+            return self.published_at is None and self.revision == universe.revision
         feed = universe.feed
         if feed is None:
             return True
@@ -319,7 +324,10 @@ class OperatorProvider:
                 payload = json.loads(raw)
                 if isinstance(payload, dict) and payload.get("status") == "suspended":
                     self._suspended(payload, universe, symbol, session)
-                return self._verify(MarketData.model_validate(payload), universe, symbol, session)
+                data = MarketData.model_validate(payload)
+                if data.published_at is None:
+                    raise ValueError("Licensed data requires publication time")
+                return self._verify(data, universe, symbol, session)
 
             resource = f"sessions/{session}/{symbol}.json" if session else f"{symbol}.json"
             return self._load(resource, universe, version, parse)
@@ -395,6 +403,9 @@ def configured_provider() -> Provider | None:
         return None
     if mode == "fixture":
         return FixtureProvider()
+    if mode == "personal_csv":
+        from app.b6.csv_source import PersonalCsvProvider
+        return PersonalCsvProvider(Path(os.environ["DESCHART_B6_CSV_BUNDLE"]))
     if mode == "licensed":
         manifest = Path(os.environ["DESCHART_B3_UNIVERSE"])
         directory = os.getenv("DESCHART_B3_DATA_DIR")

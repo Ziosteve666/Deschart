@@ -92,6 +92,8 @@ export function AppNavbar() {
 
   const dropdownStatusDetail = (() => {
     switch (membershipState) {
+      case 'OWNER_ACTIVE':
+        return 'Akses Riset Pemilik';
       case 'VIP_ACTIVE':
         return `VIP aktif · Berakhir ${formatDateTimeWib(entitlement?.vipExpiresAt ?? '')}`;
       case 'TRIAL_ACTIVE':

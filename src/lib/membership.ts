@@ -77,7 +77,7 @@ export function deriveMembershipState(
 }
 
 export function hasMemberFeatureAccess(state: MembershipState): boolean {
-  return state === 'TRIAL_ACTIVE' || state === 'VIP_ACTIVE';
+  return state === 'TRIAL_ACTIVE' || state === 'VIP_ACTIVE' || state === 'OWNER_ACTIVE';
 }
 
 /**
@@ -170,6 +170,8 @@ export function formatCompactNavbarStatus(
   now: Date = new Date()
 ): string {
   switch (state) {
+    case 'OWNER_ACTIVE':
+      return 'Pemilik';
     case 'VIP_ACTIVE':
       return 'VIP';
     case 'TRIAL_ACTIVE': {

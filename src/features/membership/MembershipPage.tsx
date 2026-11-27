@@ -199,7 +199,7 @@ export function MembershipPage() {
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-sm font-bold text-[#223042]">
-                {membershipState === 'FREE' ? 'Free' : membershipState === 'VIP_ACTIVE'
+                {membershipState === 'OWNER_ACTIVE' ? 'Pemilik' : membershipState === 'FREE' ? 'Free' : membershipState === 'VIP_ACTIVE'
                   ? 'DESCHART VIP Aktif'
                   : membershipState === 'TRIAL_ACTIVE'
                     ? 'Free Trial 72 Jam Aktif'
