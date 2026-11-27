@@ -238,7 +238,15 @@ def exercise_private_csv(tmp_path, monkeypatch, owner, member, forward):
         assert client.post("/api/b3/admin/csv", headers=owner, json={**payload, "permission_confirmed": False}).status_code == 422
         response = client.post("/api/b3/admin/csv", headers=owner, json=payload)
         assert response.status_code == 201, response.text
-        assert len(response.json()["ticker_coverage"]) == 3
+        imported = response.json()
+        assert len(imported["ticker_coverage"]) == 3
+        assert client.post("/api/b3/admin/csv", headers=owner, json=payload).json()["revision"] == imported["revision"]
+        lagging = {**bundle, "symbols": {"TLKM.JK": bundle["symbols"]["TLKM.JK"]}}
+        assert client.post("/api/b3/admin/csv", headers=owner, json=payload | {"bundle": lagging}).status_code == 422
+        older = {
+            **lagging, "final_through": str(days[1]), "acquired_at": at.replace(day=days[1].day).isoformat(),
+        }
+        assert client.post("/api/b3/admin/csv", headers=owner, json=payload | {"bundle": older}).status_code == 409
         assert client.get("/api/b3/tickers?query=bbca.jk", headers=owner).json()["symbols"] == ["BBCA"]
 
         price = client.get("/api/b3/stocks/BBCA.JK", headers=owner).json()

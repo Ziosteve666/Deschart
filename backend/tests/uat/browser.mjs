@@ -242,6 +242,59 @@ try {
     await owner.getByText(/Arsip pemindaian.*RSI 10/).waitFor();
   });
 
+  await step('published EOD Screener pages, global ticker search and revision pinning with fixture responses', async () => {
+    const market = await (await api('/api/b3/status', ownerAuth.access_token)).json();
+    const saved = await (await api('/api/b3/screener', ownerAuth.access_token)).json();
+    const sample = saved.rows.find(row => row.stochastic?.confirmed?.length);
+    const publication = {
+      release: '1'.repeat(64), session: job.session, published_at: job.published_at, freshness: 'current',
+      validated: 51, suspended: 0, unavailable: 0, missing_turnover: 0, short_history: 0,
+    };
+    const source = 'Sumber fixture untuk uji paginasi';
+    const statusPattern = '**/api/b3/status';
+    const screenerPattern = '**/api/b3/screener?*';
+    const queries = [];
+    let changed = false;
+    await ownerContext.route(statusPattern, route => route.fulfill({
+      json: { ...market, source, mode: 'licensed', fixture_tickers: [], eod_snapshot: publication },
+    }));
+    await ownerContext.route(screenerPattern, route => {
+      const query = new URL(route.request().url()).searchParams;
+      const offset = Number(query.get('offset'));
+      const ticker = query.get('ticker');
+      queries.push({ offset, ticker, release: query.get('release') });
+      if (changed && offset) {
+        return route.fulfill({ status: 409, json: { detail: 'Data EOD telah diperbarui.' } });
+      }
+      return route.fulfill({ json: {
+        source, mode: 'licensed', current: true, eod_snapshot: publication, job: null,
+        rows: [{ ...sample, ticker: ticker || (offset ? 'A051' : 'A001'), analysis_id: null }],
+        pagination: { offset, next_offset: ticker || offset ? null : 50 },
+      } });
+    });
+    try {
+      await owner.goto(`${base}/screener?tab=stochastic`);
+      await owner.getByText('Halaman 1', { exact: true }).waitFor();
+      await owner.getByRole('button', { name: 'Berikutnya' }).click();
+      await owner.getByText('Halaman 2', { exact: true }).waitFor();
+      assert.deepEqual(queries.at(-1), { offset: 50, ticker: '', release: publication.release });
+      await owner.getByLabel('Cari kode saham').fill('a051.jk');
+      await until(() => queries.at(-1)?.ticker === 'A051', 'Server ticker search did not run');
+      assert.deepEqual(queries.at(-1), { offset: 0, ticker: 'A051', release: null });
+      await owner.getByLabel('Cari kode saham').fill('');
+      await owner.getByText('Halaman 1', { exact: true }).waitFor();
+      changed = true;
+      await owner.getByRole('button', { name: 'Berikutnya' }).click();
+      await owner.getByRole('alert').getByText('Data EOD telah diperbarui.').waitFor();
+      await owner.getByRole('button', { name: 'Muat ulang' }).click();
+      await owner.getByText('Halaman 1', { exact: true }).waitFor();
+      assert.deepEqual(queries.at(-1), { offset: 0, ticker: '', release: null });
+    } finally {
+      await ownerContext.unroute(statusPattern);
+      await ownerContext.unroute(screenerPattern);
+    }
+  });
+
   await step('KLineChart, Planner, Watchlist, notes and drawings survive reload', async () => {
     await owner.goto(base + profilePath);
     await owner.getByText('Riwayat pemindaian').waitFor();

@@ -2,6 +2,7 @@
 import json
 import os
 from collections import deque
+from collections.abc import Callable
 from datetime import date, datetime, time, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
@@ -135,13 +136,15 @@ class OperatorProvider:
     """Fetch one validated envelope per ticker via a supplied directory or HTTPS feed."""
 
     def __init__(self, manifest: Path, directory: Path | None, endpoint: str | None, token: str | None,
-                 *, ttl: int = 90, approval: str | None = None):
+                 *, ttl: int = 90, approval: str | None = None,
+                 request_guard: Callable[[FeedContract], None] | None = None):
         self.manifest = manifest
         self.directory = directory
         self.endpoint = endpoint
         self.token = token
         self.ttl = ttl
         self.approval = approval
+        self.request_guard = request_guard
         self._lock = Lock()
         self._manifest_lock = Lock()
         self._requests = deque()
@@ -212,6 +215,8 @@ class OperatorProvider:
             raise ProviderFailure("provider_rate_limited")
         self._requests.append(now)
         self._daily_requests += 1
+        if self.request_guard is not None:
+            self.request_guard(contract)
 
     def _download(self, resource: str, contract: FeedContract | None) -> bytes:
         headers = {"Accept": "application/json"}
@@ -272,7 +277,7 @@ class OperatorProvider:
         return data
 
     @staticmethod
-    def _verify(data: MarketData, universe: Universe, symbol: str, session: date | None) -> MarketData:
+    def _verify(data: MarketData, universe: Universe, symbol: str, session: date | None, at: datetime) -> MarketData:
         if not data.matches(universe, symbol):
             raise ProviderFailure("invalid_snapshot")
         if universe.feed is None:
@@ -287,18 +292,18 @@ class OperatorProvider:
                 or any(not calendar.is_session(bar.date) for bar in data.snapshot.candles)
                 or (tail.finality == "final" and tail.date == local_publication.date()
                     and local_publication.time() < calendar.final_not_before)
-                or data.snapshot.as_of > datetime.now(timezone.utc)):
+                or data.snapshot.as_of > at):
             raise ProviderFailure("invalid_snapshot")
         if session is not None and (tail.date != session or tail.finality != "final"):
             raise ProviderFailure("session_incomplete")
         return data
 
     @staticmethod
-    def _suspended(payload: dict, universe: Universe, symbol: str, session: date | None) -> None:
+    def _suspended(payload: dict, universe: Universe, symbol: str, session: date | None, at: datetime) -> None:
         if universe.feed:
             notice = Suspension.model_validate(payload)
             calendar = universe.feed.calendar
-            now = datetime.now(JAKARTA)
+            now = at.astimezone(JAKARTA)
             eligible = (session,) if session is not None else (calendar.expected(now), now.date())
             if (notice.ticker != symbol or notice.session not in eligible or not calendar.is_session(notice.session)
                     or notice.dataset != universe.feed.dataset or notice.universe_revision != universe.revision
@@ -309,7 +314,8 @@ class OperatorProvider:
             raise ProviderFailure("invalid_snapshot")
         raise ProviderFailure("suspended")
 
-    def history(self, ticker: str, *, session: date | None = None) -> MarketData:
+    def history(self, ticker: str, *, session: date | None = None,
+                clock: Callable[[], datetime] | None = None) -> MarketData:
         symbol = normalize(ticker)
         with self._lock:
             universe, version = self._manifest_snapshot()
@@ -321,13 +327,14 @@ class OperatorProvider:
                 raise ProviderFailure("session_incomplete")
 
             def parse(raw):
+                at = clock() if clock is not None else datetime.now(timezone.utc)
                 payload = json.loads(raw)
                 if isinstance(payload, dict) and payload.get("status") == "suspended":
-                    self._suspended(payload, universe, symbol, session)
+                    self._suspended(payload, universe, symbol, session, at)
                 data = MarketData.model_validate(payload)
                 if data.published_at is None:
                     raise ValueError("Licensed data requires publication time")
-                return self._verify(data, universe, symbol, session)
+                return self._verify(data, universe, symbol, session, at)
 
             resource = f"sessions/{session}/{symbol}.json" if session else f"{symbol}.json"
             return self._load(resource, universe, version, parse)
@@ -412,6 +419,14 @@ def configured_provider(operations=None) -> Provider | None:
         if not path:
             raise ValueError("Personal CSV requires a bundle or durable owner upload storage")
         return PersonalCsvProvider(path)
+    if mode == "published_eod":
+        from app.market_data.eod import PublishedEodProvider
+
+        approval = os.getenv("DESCHART_B5_DATA_APPROVAL", "").strip()
+        snapshot = os.getenv("DESCHART_B3_EOD_SNAPSHOT", "").strip()
+        if not approval or not snapshot:
+            raise ValueError("Published EOD requires an approval reference and snapshot path")
+        return PublishedEodProvider(Path(snapshot), approval)
     if mode == "licensed":
         manifest = Path(os.environ["DESCHART_B3_UNIVERSE"])
         directory = os.getenv("DESCHART_B3_DATA_DIR")

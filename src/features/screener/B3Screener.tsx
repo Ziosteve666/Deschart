@@ -18,7 +18,11 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
   const [archives, setArchives] = useState<ScanArchive[]>([]);
   const [retryReady, setRetryReady] = useState(true);
   const [market, setMarket] = useState<MarketStatus | null>(null);
-  const [results, setResults] = useState<ScreenerResult | null>(null);
+  const [scanResults, setScanResults] = useState<ScreenerResult | null>(null);
+  const [snapshotResults, setSnapshotResults] = useState<ScreenerResult | null>(null);
+  const [snapshotError, setSnapshotError] = useState('');
+  const [snapshotLoading, setSnapshotLoading] = useState(false);
+  const [page, setPage] = useState<{ tab: typeof tab; offset: number; release: string } | null>(null);
   const [job, setJob] = useState<Job | null>(null);
   const [eod, setEod] = useState<EodStatus | null>(null);
   const [error, setError] = useState('');
@@ -29,7 +33,14 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
   const [filters, setFilters] = useState({ stochastic: initialFilters, rsi: initialFilters });
   const filterTab = tab === 'manual' ? 'stochastic' : tab;
   const { search, group, sort } = filters[filterTab];
+  const tickerQuery = search.trim().toUpperCase().replace(/\.JK$/, '');
+  const showSnapshot = !archiveId && tab !== 'manual' && Boolean(market?.eod_snapshot);
+  const activePage = page?.tab === tab ? page : null;
+  const offset = activePage?.offset ?? 0;
+  const release = activePage?.release ?? null;
+  const results = showSnapshot ? snapshotResults : scanResults;
   function updateFilters(change: Partial<typeof initialFilters>) {
+    if (change.search !== undefined || change.group !== undefined) setPage(null);
     setFilters((state) => ({ ...state, [filterTab]: { ...state[filterTab], ...change } }));
   }
 
@@ -38,25 +49,25 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
     let timer: number | undefined;
     let pollInterval = 2500;
     setLoading(true);
-    setResults(null);
-    async function load(id?: string) {
+    setScanResults(null);
+    async function load(published: boolean, id?: string) {
       try {
         const { signal } = controller;
         const next = id ? await b3.job(id, signal) : await b3.latest(signal);
         if (signal.aborted) return;
         setJob(next);
         if (next && isActive(next)) {
-          timer = window.setTimeout(() => void load(next.id), pollInterval);
+          timer = window.setTimeout(() => void load(published, next.id), pollInterval);
           if (id) pollInterval = Math.min(10_000, pollInterval * 2);
           if (id) return;
         }
         const [found, schedule, history] = await Promise.all([
-          b3.screener(signal, archiveId),
+          published && !archiveId ? Promise.resolve(null) : b3.screener(signal, archiveId),
           b3.eod(signal),
           b4Enabled ? b3.history(signal) : Promise.resolve([]),
         ]);
         if (!signal.aborted) {
-          setResults(found);
+          setScanResults(found);
           setEod(schedule);
           setArchives(history);
           setError('');
@@ -72,7 +83,7 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
         const source = await b3.status(controller.signal);
         if (controller.signal.aborted) return;
         setMarket(source);
-        if (source.scan_available) await load();
+        if (source.scan_available || source.eod_snapshot) await load(Boolean(source.eod_snapshot));
         else { setLoading(false); setError('Penyimpanan pemindaian belum tersambung. Profil saham tetap dapat dibuka.'); }
       } catch (err) {
         if (!controller.signal.aborted) {
@@ -84,6 +95,30 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
     void init();
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [refresh, archiveId]);
+
+  useEffect(() => {
+    if (!showSnapshot) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setSnapshotResults(null);
+    setSnapshotError('');
+    if (!/^[A-Z0-9]{0,6}$/.test(tickerQuery)) {
+      setSnapshotLoading(false);
+      return;
+    }
+    setSnapshotLoading(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const found = await b3.eodScreener(signal, tab, tickerQuery, group, offset, release);
+        if (!signal.aborted) setSnapshotResults(found);
+      } catch (err) {
+        if (!signal.aborted) setSnapshotError(err instanceof Error ? err.message : 'Hasil EOD belum dapat dimuat.');
+      } finally {
+        if (!signal.aborted) setSnapshotLoading(false);
+      }
+    }, tickerQuery ? 200 : 0);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [showSnapshot, tab, tickerQuery, group, offset, release, refresh]);
 
   useEffect(() => {
     const delay = job?.retry_at ? Date.parse(job.retry_at) - Date.now() : 0;
@@ -110,7 +145,6 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
   }
 
   const processed = job?.processed ?? 0;
-  const tickerQuery = search.trim().toUpperCase().replace(/\.JK$/, '');
   const rows = (results?.rows ?? []).filter((row) => row.ticker.includes(tickerQuery));
   const availableGroups = (Object.keys(signalGroups) as SignalGroup[])
     .filter((key) => tab !== 'rsi' || key !== 'early_watch');
@@ -121,6 +155,13 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
       .sort((a, b) => sort === 'ticker' ? a.row.ticker.localeCompare(b.row.ticker, 'id') :
         (b.card.signal_date ?? '').localeCompare(a.card.signal_date ?? '') || a.row.ticker.localeCompare(b.row.ticker, 'id')),
   }));
+  const published = results?.eod_snapshot;
+  const pager = results?.pagination;
+  const displayError = showSnapshot ? snapshotError || error : error;
+  function reload() {
+    setPage(null);
+    setRefresh((value) => value + 1);
+  }
   const retryable = job?.kind === 'manual' && ['partial', 'failed', 'incomplete'].includes(job.status) && job.attempt < 3;
 
   return (
@@ -129,9 +170,22 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
         <GlassPanel className="space-y-2 p-4 text-sm text-[#355674]">
           <div className="flex flex-wrap items-center gap-2">
             {market.mode === 'fixture' && <DemoBadge label="DATA UJI SINTETIS" />}
-            <span>{market.source} · {market.supported_count} saham tercakup · Cakupan pemindaian {market.scan_count}, batas {market.scan_limit}</span>
+            <span>{market.source} · {market.eod_snapshot?.validated ?? market.supported_count} saham tercakup
+              {(!market.eod_snapshot || tab === 'manual') && ` · Cakupan Manual Scan ${market.scan_count}, batas ${market.scan_limit}`}
+            </span>
           </div>
-          {market.scan_notice && <p>{market.scan_notice}</p>}
+          {market.eod_snapshot && <p>
+            Sesi {formatSession(market.eod_snapshot.session)} · Diterbitkan {formatWib(market.eod_snapshot.published_at)}
+            {market.eod_snapshot.freshness === 'stale' && ' · Data sesi terbaru belum tersedia'}
+            {market.eod_snapshot.freshness === 'calendar_unavailable' && ' · Kalender BEI belum terverifikasi'}
+          </p>}
+          {market.eod_snapshot && market.eod_snapshot.missing_turnover > 0 && <p>
+            Nilai transaksi reguler belum lengkap untuk {market.eod_snapshot.missing_turnover} saham.
+          </p>}
+          {market.eod_snapshot && market.eod_snapshot.suspended > 0 && <p>
+            {market.eod_snapshot.suspended} saham dalam suspensi pada sesi ini.
+          </p>}
+          {market.scan_notice && (!market.eod_snapshot || tab === 'manual') && <p>{market.scan_notice}</p>}
           {market.gaps.map((gap) => <p key={gap}>{gap}</p>)}
           {market.unavailable.length > 0 && <p>{market.unavailable.length} saham belum tersedia.</p>}
           {market.fixture_tickers.length > 0 && <div className="flex flex-wrap gap-3">
@@ -139,11 +193,11 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
           </div>}
         </GlassPanel>
       )}
-      {error && <GlassPanel className="p-4 text-sm text-[#8E2A35]">
-        <p role="alert">{error}</p>
-        <button type="button" className="mt-2 underline" onClick={() => setRefresh((value) => value + 1)}>Muat ulang</button>
+      {displayError && <GlassPanel className="p-4 text-sm text-[#8E2A35]">
+        <p role="alert">{displayError}</p>
+        <button type="button" className="mt-2 underline" onClick={reload}>Muat ulang</button>
       </GlassPanel>}
-      {loading && <p role="status" className="text-sm text-[#617287]">Memuat hasil pemindaian…</p>}
+      {(showSnapshot ? snapshotLoading : loading) && <p role="status" className="text-sm text-[#617287]">Memuat hasil pemindaian…</p>}
       {tab === 'manual' ? (
         <>
           <GlassPanel className="space-y-4 p-4 sm:p-5">
@@ -202,14 +256,14 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
                   else next.delete('pemindaian');
                   setParams(next);
                 }}>
-                <option value="">Hasil terbaru</option>
+                <option value="">{market?.eod_snapshot ? "Hasil EOD terbaru" : "Hasil terbaru"}</option>
                 {archiveId && !archives.some((archive) => archive.id === archiveId) &&
                   <option value={archiveId}>Arsip yang dipilih</option>}
                 {archives.map((archive) => <option key={archive.id} value={archive.id}>
                   {formatSession(archive.session)} · {archive.kind === 'eod' ? 'Auto EOD' : 'Manual'} · {archive.label}
                 </option>)}
               </select>}
-              <input aria-label="Cari kode saham" placeholder="Cari kode saham" className={control} value={search} onChange={(event) => updateFilters({ search: event.target.value })} />
+              <input aria-label="Cari kode saham" placeholder="Cari kode saham" className={control} value={search} maxLength={9} onChange={(event) => updateFilters({ search: event.target.value })} />
               {market && /^[A-Z0-9]{2,6}$/.test(tickerQuery) &&
                 <Link className={control} to={stockPath(tickerQuery)}>Buka profil {tickerQuery}</Link>}
               <select aria-label="Jenis hasil" className={control} value={group} onChange={(event) => updateFilters({ group: event.target.value as typeof group })}>
@@ -217,16 +271,28 @@ export function B3Screener({ tab }: { tab: 'stochastic' | 'rsi' | 'manual' }) {
                 {availableGroups.map((key) => <option key={key} value={key}>{signalGroups[key]}</option>)}
               </select>
               <select aria-label="Urutkan hasil" className={control} value={sort} onChange={(event) => updateFilters({ sort: event.target.value })}>
-                <option value="date">Tanggal terbaru</option>
+                <option value="date">{showSnapshot ? "Tanggal di halaman ini" : "Tanggal terbaru"}</option>
                 <option value="ticker">Kode saham A–Z</option>
               </select>
             </div>
           </GlassPanel>
           {results && !cards.some(({ rows: found }) => found.length > 0) && <GlassPanel className="p-4 text-sm text-[#617287]">
-            {!results.job ? 'Belum ada hasil pemindaian yang dapat ditampilkan.'
-              : rows.some((row) => row.status === 'success') ? 'Belum ada sinyal yang cocok dengan pilihan ini.'
+            {published?.freshness === 'settings_changed' ? 'Hasil EOD menunggu perhitungan ulang setelah konfigurasi RSI berubah.'
+              : published && !results.current ? 'Sinyal EOD menunggu sesi terbaru yang terverifikasi.'
+              : !results.job && !published ? 'Belum ada hasil pemindaian yang dapat ditampilkan.'
+              : rows.length === 0 || rows.some((row) => row.status === 'success') ? 'Belum ada sinyal yang cocok dengan pilihan ini.'
               : 'Belum ada data yang memenuhi syarat untuk menilai sinyal pada pilihan ini.'}
           </GlassPanel>}
+          {published && pager && (pager.offset > 0 || pager.next_offset !== null) &&
+            <nav aria-label="Halaman hasil EOD" className="flex flex-wrap items-center gap-2 text-sm text-[#355674]">
+              <button type="button" className={control + ' disabled:opacity-50'} disabled={pager.offset === 0}
+                onClick={() => setPage({ tab, offset: Math.max(0, pager.offset - 50), release: published.release })}>Sebelumnya</button>
+              <span>Halaman {Math.floor(pager.offset / 50) + 1}</span>
+              <button type="button" className={control + ' disabled:opacity-50'} disabled={pager.next_offset === null}
+                onClick={() => {
+                  if (pager.next_offset !== null) setPage({ tab, offset: pager.next_offset, release: published.release });
+                }}>Berikutnya</button>
+            </nav>}
           {cards.map(({ key, rows: found }) => found.length > 0 && <section key={key} className="space-y-2">
             <h2 className="font-semibold text-[#223042]">{signalGroups[key]}</h2>
             <GlassPanel crisp className="hidden overflow-hidden md:block">

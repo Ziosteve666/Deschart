@@ -19,6 +19,7 @@ MISSING_MESSAGES = {
     "universe_unavailable": "Daftar saham dari penyedia belum tersedia.",
     "session_mismatch": "Data memuat sesi setelah sesi yang dipilih.",
     "corporate_actions_unavailable": "Agenda resmi emiten belum tersedia pada sumber data ini.",
+    "release_changed": "Publikasi data telah berubah. Muat ulang sebelum melanjutkan.",
     "session_incomplete": "Penyedia belum mengonfirmasi penutupan sesi ini.",
 }
 

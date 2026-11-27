@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 from app.b5.feed import FeedCalendar
 from app.engines.b2.common import SessionContext
+from app.market_data.eod import PublishedEodProvider
 from .analysis import Analysis, reason_text
 from .market import FixtureProvider, Provider, ProviderFailure, Universe
 from .store import JobConflict, PostgresStore, retry_delay
@@ -140,7 +141,8 @@ class Coordinator:
         days = recent_sessions(self.now(), calendar=calendar)
         if (job["rules"] != RULES or original.revision != universe.revision or original.source != universe.source
                 or original.feed != universe.feed or original.symbols != universe.symbols
-                or original.unavailable != universe.unavailable or job["session"] not in days):
+                or original.unavailable != universe.unavailable or job["session"] not in days
+                or (isinstance(self.provider, PublishedEodProvider) and original != universe)):
             self.store.finish(worker, job["id"], "failed", False)
             LOG.warning("DESCHART scan %s session=%s stopped after rules, scope, or session changed",
                         job["kind"], job["session"])
@@ -157,7 +159,9 @@ class Coordinator:
             at = self.now()
             try:
                 target = job["session"]
-                if calendar and (job["kind"] == "eod" or target != days[0]):
+                if isinstance(self.provider, PublishedEodProvider):
+                    data = self.provider.history(ticker, session=target, expected_universe=original)
+                elif calendar and (job["kind"] == "eod" or target != days[0]):
                     data = self.provider.history(ticker, session=target)
                 else:
                     data = self.provider.history(ticker)
@@ -184,6 +188,9 @@ class Coordinator:
                         break
             except ProviderFailure as exc:
                 reason = str(exc)
+                if reason == "release_changed":
+                    self.store.finish(worker, job["id"], "failed", False)
+                    return
                 if reason == "suspended" and universe.feed and job["kind"] == "eod":
                     status = "skipped"
                 else:

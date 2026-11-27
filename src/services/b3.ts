@@ -86,15 +86,31 @@ export interface Job {
   outcomes: ScanOutcome[];
 }
 
+interface EodSnapshot {
+  release: string;
+  session: string;
+  published_at: string;
+  freshness: 'current' | 'stale' | 'calendar_unavailable' | 'settings_changed';
+  validated: number;
+  suspended: number;
+  unavailable: number;
+  missing_turnover: number;
+  short_history: number;
+  rsi_period?: number;
+}
+
 export interface ScreenerResult {
   mode: DataMode;
   source: string;
   current: boolean;
   job: Job | null;
   rows: ScanRow[];
+  eod_snapshot?: EodSnapshot;
+  pagination?: { offset: number; next_offset: number | null };
 }
 
 export interface MarketStatus {
+  eod_snapshot?: EodSnapshot;
   mode: DataMode;
   source: string;
   revision: string;
@@ -227,6 +243,13 @@ export const b3 = {
   screener: (signal: AbortSignal, archive?: string | null) => request<ScreenerResult>(
     archive ? `/screener?job_id=${encodeURIComponent(archive)}` : '/screener', { signal },
   ),
+  eodScreener: (signal: AbortSignal, indicator: 'stochastic' | 'rsi', ticker: string,
+    group: SignalGroup | 'all', offset: number, release: string | null) => {
+    const query = new URLSearchParams({ indicator, ticker, offset: String(offset), limit: '50' });
+    if (group !== 'all') query.set('group', group);
+    if (release) query.set('release', release);
+    return request<ScreenerResult>(`/screener?${query}`, { signal });
+  },
   history: (signal: AbortSignal) => request<ScanArchive[]>('/screener/history', { signal }),
   watchlist: (symbols: string, signal: AbortSignal) => request<WatchlistSnapshot>(
     `/watchlist?symbols=${encodeURIComponent(symbols)}`, { signal },

@@ -81,6 +81,7 @@ class FeedAudit(Record):
     universe_revision: Label
     calendar_revision: Label
     volume_unit: Literal["shares"]
+    currency: Literal["IDR"] | None = None
     turnover_unit: Literal["IDR"]
     segment: Literal["regular"]
     adjustment_revision: Label

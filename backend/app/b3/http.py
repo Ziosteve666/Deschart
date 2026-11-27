@@ -7,6 +7,7 @@ import secrets
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 from threading import BoundedSemaphore
+from typing import Literal
 from uuid import UUID
 
 import psycopg
@@ -14,12 +15,13 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, 
 from pydantic import BaseModel, ConfigDict, ValidationError
 from anyio import create_task_group, to_thread
 
+from app.market_data.eod import MAX_PAGE, MAX_SYMBOLS, PublishedEodProvider
 from app.market_data.models import normalize
 from .access import enabled
-from .analysis import Analysis, reason_text
+from .analysis import VERSION, Analysis, reason_text
 from .database import verify_database
 from .jobs import JOB_LABELS, OUTCOME_LABELS, Coordinator, job_view, recent_sessions
-from .market import FixtureProvider, ProviderFailure, configured_provider
+from .market import FixtureProvider, ProviderFailure, Universe, configured_provider
 from .store import JobConflict, PostgresStore
 from app.b6.csv_source import MAX_BUNDLE, PersonalCsvProvider
 from app.b7.database import audit
@@ -65,6 +67,9 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
         raise ValueError("Hosted UAT permits at most 5 tickers per scan")
     eod_enabled = enabled("DESCHART_B3_EOD_ENABLED")
     personal_csv = isinstance(provider, PersonalCsvProvider)
+    published_eod = isinstance(provider, PublishedEodProvider)
+    if published_eod and (eod_enabled or os.getenv("DESCHART_PROVIDER", "disabled") != "disabled"):
+        raise ValueError("Published EOD requires the published snapshot only, with B3 Auto EOD and legacy data disabled")
     if eod_enabled and (provider is None or isinstance(provider, FixtureProvider) or personal_csv):
         raise ValueError("Auto EOD requires a licensed provider")
     if personal_csv and (accounts is None or accounts.owner_id is None):
@@ -167,14 +172,26 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
 
     @router.get("/status")
     def status(_user: UUID | None = Depends(research_user)):
-        universe, now = data_source()
+        snapshot = None
+        if published_eod:
+            now = datetime.now(timezone.utc)
+            try:
+                publication = provider.release()
+            except ProviderFailure as exc:
+                raise HTTPException(503, reason_text(str(exc))) from None
+            snapshot = {**publication.coverage.model_dump(mode="json"), "freshness": publication.freshness(now)}
+            universe = publication.universe
+        else:
+            universe, now = data_source()
         sessions = eligible_sessions(universe, now)
         return {
+            **({"eod_snapshot": snapshot} if snapshot is not None else {}),
             "mode": universe.mode, "source": universe.source, "revision": universe.revision,
             "updated_at": universe.updated_at, "permission": universe.permission,
             "supported_count": len(universe.symbols), "unavailable": universe.unavailable,
             "gaps": universe.gaps, "scan_limit": limit, "scan_count": len(universe.scan_symbols),
-            "scan_available": coordinator is not None and not capacity_notice(universe) and bool(sessions),
+            "scan_available": coordinator is not None and not capacity_notice(universe) and bool(sessions)
+                              and (not snapshot or snapshot["freshness"] == "current"),
             "scan_notice": capacity_notice(universe) or (
                 None if sessions else "Kalender sesi BEI belum dapat dikonfirmasi."
             ),
@@ -218,12 +235,12 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
             if accounts and not coordinator:
                 raise HTTPException(503, "Konfigurasi RSI belum tersambung.")
             analysis = coordinator.analysis() if coordinator else Analysis()
-            data = provider.history(symbol)
+            data = (provider.history(symbol, expected_universe=universe) if published_eod else provider.history(symbol))
             at = provider.clock if isinstance(provider, FixtureProvider) else datetime.now(timezone.utc)
             if not data.matches(universe, symbol):
                 raise ProviderFailure("invalid_snapshot")
             return {**analysis.run(data, at, calendar=universe.feed.calendar if universe.feed else None,
-                                  historical_prices=personal_csv),
+                                  historical_prices=personal_csv or published_eod),
                     "mode": universe.mode, "archived": False}
         except ProviderFailure as exc:
             code = str(exc)
@@ -259,6 +276,14 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
                 authorized(authorization, manual_token)
         service, universe, now = scans()
         days = eligible_sessions(universe, now)
+        if published_eod:
+            try:
+                publication = provider.release()
+                if publication.universe != universe or publication.freshness(now) != "current":
+                    raise ProviderFailure("session_incomplete")
+            except ProviderFailure as exc:
+                raise HTTPException(409, reason_text(str(exc))) from None
+            days = days[:1]
         if not days or (session is not None and session not in days):
             raise HTTPException(409, "Sesi belum siap atau di luar riwayat pemindaian otomatis.")
         try:
@@ -268,7 +293,7 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
                 if original is None:
                     raise HTTPException(404, "Pemindaian ini tidak ditemukan.")
                 session = original["session"]
-                if session not in days:
+                if session not in days or (published_eod and Universe.model_validate(original["universe"]) != universe):
                     raise JobConflict("retry_unavailable")
             job = service.enqueue(kind, session or days[0], retry=retry, scope=scope, universe=universe)
             if job["status"] in ("queued", "running"):
@@ -326,10 +351,47 @@ def create_router(provider=None, store=None, *, limit=None, uat=False, test_fixt
         feed = job["universe"].get("feed") if job else None
         calendar_revision = feed["calendar"]["revision"] if feed else None
         return bool(job and days and job["session"] == days[0] and job["universe"]["revision"] == universe.revision
+                    and (not published_eod or Universe.model_validate(job["universe"]) == universe)
                     and calendar_revision == (universe.feed.calendar.revision if universe.feed else None))
 
     @router.get("/screener")
-    def screener(job_id: UUID | None = None, user_id: UUID | None = Depends(research_user)):
+    def screener(job_id: UUID | None = None, offset: int = Query(default=0, ge=0, le=MAX_SYMBOLS),
+                 limit: int = Query(default=MAX_PAGE, ge=1, le=MAX_PAGE),
+                 ticker: str = Query(default="", pattern=r"^[A-Z0-9]{0,6}$"),
+                 release: str | None = Query(default=None, pattern=r"^[0-9a-f]{64}$"),
+                 indicator: Literal["stochastic", "rsi"] = "stochastic",
+                 group: Literal["confirmed", "early_watch", "watch", "risk_warnings", "developing",
+                                "developing_risk_warnings", "history"] | None = None,
+                 user_id: UUID | None = Depends(research_user)):
+        if published_eod and job_id is None:
+            now = datetime.now(timezone.utc)
+            try:
+                publication, rows, has_more = provider.page(offset=offset, limit=limit, ticker=ticker,
+                                                             expected_release=release, at=now,
+                                                             indicator=indicator, group=group)
+                freshness = publication.freshness(now)
+                if freshness == "current":
+                    if not coordinator:
+                        raise HTTPException(503, "Konfigurasi RSI belum tersambung.")
+                    if publication.analysis_version != VERSION or publication.settings != coordinator.analysis().config:
+                        freshness, rows, has_more = "settings_changed", [], False
+            except ProviderFailure as exc:
+                if str(exc) == "release_changed":
+                    raise HTTPException(409, "Data EOD telah diperbarui. Muat ulang dari halaman pertama.") from None
+                raise HTTPException(503, reason_text(str(exc))) from None
+            except (psycopg.Error, RuntimeError, ValidationError):
+                raise HTTPException(503, "Konfigurasi RSI belum dapat dibaca.") from None
+            for row in rows:
+                reason = row.pop("reason")
+                row["notice"] = reason_text(reason) if reason else None
+                row["label"] = OUTCOME_LABELS[row["status"]]
+            return {
+                "mode": publication.universe.mode, "source": publication.universe.source,
+                "current": freshness == "current", "job": None, "rows": rows,
+                "eod_snapshot": {**publication.coverage.model_dump(mode="json"), "freshness": freshness,
+                                 "rsi_period": publication.settings["rsi"]["period"]},
+                "pagination": {"offset": offset, "next_offset": offset + limit if has_more else None},
+            }
         _, universe, now = scans()
         scope, shared = publication_scopes(universe, user_id)
         try:
