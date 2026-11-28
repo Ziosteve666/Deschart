@@ -4,8 +4,9 @@ from datetime import date, datetime
 
 from app.b5.feed import FeedCalendar
 from app.engines.b2 import presentation, rsi, stochastic, trade_planner
-from app.engines.b2.common import SessionContext
+from app.engines.b2.common import Gate, SessionContext, validate_ohlcv
 from app.engines.b2.indicators import adx, sma, trend, wilder_rsi
+from app.market_data.models import JAKARTA
 from .market import MarketData
 
 VERSION = "b3.v1"
@@ -55,7 +56,24 @@ class Analysis:
         plan = trade_planner.analyze(snapshot, at, data.reference, self.planner, b3=True, sessions=sessions)
         results = {"stochastic": stoch, "rsi": divergence, "planner": plan}
         contracts = {key: value.model_dump(mode="json") for key, value in results.items()}
-        finalized = snapshot.candles if snapshot.candles[-1].finality == "final" else snapshot.candles[:-1]
+        tail = snapshot.candles[-1]
+        price_status = "provisional" if tail.finality == "provisional" else "current"
+        price_reason = None
+        try:
+            finalized = validate_ohlcv(snapshot, at, min(self.stochastic.max_age_days, self.rsi.max_age_days), sessions)
+        except Gate as exc:
+            price_reason = exc.reason
+            if historical_prices and tail.finality == "final" and exc.reason in ("stale", "session_incomplete"):
+                price_status = "historical"
+                finalized = snapshot.candles
+            else:
+                price_status = "unavailable"
+                finalized = ()
+        expected = None
+        if at.utcoffset() is not None:
+            local = at.astimezone(JAKARTA)
+            if sessions.covers(local.date()):
+                expected = sessions.expected(local)
         current_trend = trend(finalized, True, adx(finalized, 14)[-1], 20) if finalized else "UNKNOWN"
         views = {key: presentation.present(value, b3=True, bullish_trend=current_trend)
                  .model_dump(mode="json", exclude_none=True) for key, value in results.items()}
@@ -68,15 +86,8 @@ class Analysis:
             status = "skipped"
         else:
             status = "success"
-        # A valid price preview can still have no authoritative screening signal.
-        price_errors = {"acquired_after_evaluation", "invalid_snapshot", "non_session_bar", "premature_finality",
-                        "unverified_finality", "stale_provisional", "calendar_unavailable",
-                        "unknown_adjustment", "session_gap", "inconsistent_traded_value", "session_mismatch"}
-        stale = any(reason in ("stale", "session_incomplete") for result in (stoch, divergence) for reason in result.reasons)
-        prices_usable = not any(reason in price_errors for result in (stoch, divergence) for reason in result.reasons)
-        prices_usable = prices_usable and (not stale or (historical_prices and snapshot.candles[-1].finality == "final"))
         series = []
-        if prices_usable:
+        if price_status != "unavailable":
             closes = [bar.close for bar in snapshot.candles]
             k, d = stochastic.series(snapshot.candles, self.stochastic)
             for bar, ma20, ma50, rsi_value, ks, ds in zip(
@@ -100,7 +111,12 @@ class Analysis:
                       "acquired_at": snapshot.as_of.isoformat(),
                       "session": snapshot.candles[-1].date.isoformat(), "finality": snapshot.candles[-1].finality,
                       "adjustment": snapshot.adjustment, "evaluated_at": at.isoformat()}
-        if stale and historical_prices and prices_usable:
+        provenance["ohlcv"] = {
+            "status": price_status,
+            "reason": price_reason,
+            "expected_session": expected.isoformat() if expected else None,
+        }
+        if price_status == "historical":
             provenance["historical_prices"] = True
         if data.audit:
             provenance["audit"] = data.audit.model_dump(mode="json")
@@ -109,5 +125,5 @@ class Analysis:
         return {
             "version": VERSION, "ticker": snapshot.ticker, "status": status, "rsi_period": self.rsi.period,
             "provenance": provenance,
-            "settings": self.config, "contracts": contracts, "views": views, "series": series, "markers": markers,
+            "settings": self.config, "contracts": contracts, "views": views, "series": series, "markers": markers if series else [],
         }

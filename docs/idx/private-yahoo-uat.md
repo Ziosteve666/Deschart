@@ -4,9 +4,26 @@ Pengambilan otomatis dari Yahoo membutuhkan izin eksplisit terlebih dahulu. Sebe
 
 ## Audit Zio Quant
 
-- `engines/market_data.py` menormalisasi kode ke `.JK`, memakai kalender dan batas candle final WIB, serta membaca kolom OHLCV dari arsip CSV GZIP. `scripts/update_market_data.py` memakai `yfinance`, interval harian, `auto_adjust=False`, batch 50, dan pemeriksaan freshness sebelum mengganti arsip. Skrip mengisi volume kosong dengan nol. DESCHART menolak volume kosong.
+- `engines/market_data.py` menormalisasi kode ke `.JK`, memakai kalender dan batas candle final WIB, serta membaca kolom OHLCV dari arsip CSV GZIP. `scripts/update_market_data.py` memakai `yfinance`, interval harian, `auto_adjust=False`, batch 50, dua percobaan ulang, serta validasi cakupan 80% dan data terbaru 50% sebelum menulis arsip. Karena Zio mengisi volume kosong dengan nol, impor arsip Yahoo menolak nol yang asalnya tak dapat diverifikasi.
 - `data/daftar_saham.txt` memuat ASII, BBCA, BBRI, BMRI, dan TLKM. Workflow Zio Quant memicu pembaruan terjadwal dan menulis ke branch `data`. Adapter DESCHART berjalan satu kali dari terminal operator, dengan data dan log di luar Git. [Pipeline Zio Quant](https://github.com/Ziosteve666/Zio-Quant/blob/main/scripts/update_market_data.py) · [Workflow Zio Quant](https://github.com/Ziosteve666/Zio-Quant/blob/main/.github/workflows/update_market_data.yml)
 - Metadata branch `data` yang dibaca pada 28 November 2026 mencatat 921 ticker, sesi terakhir `2026-10-23`, dan pembaruan `2026-10-23 23:46 WIB`. Ini menetapkan umur arsip lama. Freshness respons Yahoo saat ini masih memerlukan pengambilan yang diizinkan. [Metadata Zio Quant](https://github.com/Ziosteve666/Zio-Quant/blob/data/market_data_meta.json)
+
+## Impor arsip Zio yang diizinkan
+
+Jika operator memiliki hak untuk memperoleh dan memakai salinan arsip, simpan pasangan `market_data.csv.gz` dan `market_data_meta.json` di direktori privat. Format arsip berisi `Ticker,Date,Open,High,Low,Close,Volume` dengan metadata versi 2 dan waktu publikasi WIB. Gunakan batch 1–10 ticker dari terminal operator.
+
+```sh
+umask 077
+uv run --locked python -m tools.import_zio_private \
+  --archive /private/idx/market_data.csv.gz \
+  --metadata /private/idx/market_data_meta.json \
+  --output /private/idx/zio-pilot.json \
+  --confirm-private-use BBCA BBRI BMRI TLKM ASII > /private/idx/zio-pilot-receipt.json
+```
+
+Impor ini berjalan tanpa jaringan. Alat memeriksa tanggal arsip terhadap metadata, lalu memvalidasi hingga 120 sesi per ticker dengan parser B7. Batch ditolak jika ada ticker yang hilang atau riwayat terpilih tidak valid. Receipt menampilkan waktu arsip, jumlah candle dan tanggal terakhir per ticker, serta sesi BEI yang diharapkan. Status `historical` berarti bundle boleh dipakai untuk melihat harga historis. Scan tetap membutuhkan data untuk sesi yang diminta. Arsip menghasilkan bundle baru dengan izin `0600`. Simpan cadangan persisten di luar Git dan Render Free.
+
+Gunakan `--source authorized_csv` untuk arsip berformat sama yang berisi OHLCV mentah dari sumber lain dengan hak penggunaan yang terverifikasi. Catat sumber, revisi, dan waktu pengambilan di log privat. Format ini tidak memuat turnover reguler. Uji integrasi lokal 28 November 2026 memakai arsip turunan BEI terbitan Pholenk/IDX-Dataset (ODbL 1.0). Kelima ticker pilot masing-masing memiliki 92 sesi terverifikasi dari 2 Januari hingga 29 Mei 2026. Sesi yang diharapkan saat uji adalah 27 November 2026. [Sumber dan lisensi arsip uji](https://github.com/Pholenk/IDX-Dataset/blob/9bb3b26bd28ab46bc2f3e74a7c03805ce053301b/Readme.md)
 
 ## Pengambilan manual
 
@@ -47,8 +64,8 @@ Pengambilan otomatis dari Yahoo membutuhkan izin eksplisit terlebih dahulu. Sebe
   PY
   ```
 
-  Masuk dengan akun pemilik terverifikasi. Di **Headquarter → Scan & Data → Impor CSV privat**, pilih sumber Yahoo Finance, masukkan waktu akuisisi WIB dan sesi final dari bundle, pilih CSV, lalu konfirmasi hak penggunaan. Cek jumlah ticker dan sesi setelah impor. B7 menyimpan satu bundle aktif per pemilik di `deschart_operations.csv_bundles`. Impor dan endpoint riset privat dibatasi untuk pemilik. Schema operasi memiliki RLS dan hak database terbatas.
-- Buka profil untuk memeriksa harga, volume, provenance, KLineChart, serta garis Stochastic dan RSI. Jalankan **Manual Scan** dan periksa alasan per ticker. Mesin sinyal Stochastic dan RSI Divergence memerlukan turnover aktual. Tanpa itu, Scan melaporkan data belum tersedia dan Screener tidak menerbitkan sinyal. BOW/BOB juga memerlukan basis harga dan referensi aturan perdagangan yang sesuai. CSV ini tidak mendukung setup Planner yang dapat digunakan. Jalur B5 berlisensi dan publikasi `published_eod` memakai kontrak terpisah.
+  Masuk dengan akun pemilik terverifikasi. Di **Headquarter → Scan & Data → Impor CSV privat**, pilih jenis sumber yang sesuai dengan bundle, masukkan waktu akuisisi WIB dan sesi final dari bundle, pilih CSV, lalu konfirmasi hak penggunaan. Cek jumlah ticker dan sesi setelah impor. B7 menyimpan satu bundle aktif per pemilik di `deschart_operations.csv_bundles`. Impor dan endpoint riset privat dibatasi untuk pemilik. Schema operasi memiliki RLS dan hak database terbatas.
+- Buka profil untuk memeriksa harga, volume, chart, MA20/MA50, RSI, dan Stochastic K/D. Label **Harga historis · sesi terbaru belum tersedia** muncul jika riwayat valid tertinggal dari sesi yang diharapkan. Jalankan **Manual Scan** dan periksa alasan per ticker. Mesin sinyal Stochastic dan RSI Divergence memerlukan turnover aktual. Tanpa itu, Scan melaporkan data belum tersedia dan Screener tidak menerbitkan sinyal. BOW/BOB juga memerlukan basis harga dan referensi aturan perdagangan yang sesuai. CSV ini tidak mendukung setup Planner yang dapat digunakan. Jalur B5 berlisensi dan publikasi `published_eod` memakai kontrak terpisah.
 - Simpan salinan bundle dan receipt secara privat sesuai izin. Render Free memiliki filesystem sementara yang hilang saat restart, redeploy atau spin-down dan tidak mendukung disk persisten. Gunakan Supabase yang sudah ada sebagai storage hosted jika diizinkan dan jalur UAT telah disiapkan, lalu uji akses ulang setelah restart. Pertahankan backup operator di storage privat. Tidak ada perubahan konfigurasi Render atau migrasi yang dibutuhkan oleh alat lokal ini. [Batas Render Free](https://render.com/docs/free)
 
 Pengujian terkontrol dapat dijalankan dengan `uv run --locked --with yfinance==1.8.0 python -m pytest -q tests/idx/test_yahoo_private.py` dari `backend`. Tes integrasi database memakai PostgreSQL uji dengan migrasi B7, `DESCHART_B3_TEST_DSN` dan `DESCHART_B6_TEST_ADMIN_DSN`. Tes ini memakai data sintetis dan transport terkontrol. Peningkatan cakupan menunggu bukti pengambilan asli, hasil freshness dan kuota yang disetujui.

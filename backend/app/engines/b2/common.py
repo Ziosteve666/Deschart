@@ -91,7 +91,11 @@ def turnover(bars: tuple[DailyBar, ...], window: int) -> float:
     return median(values)
 
 
-def check(snapshot: Snapshot, now: datetime, policy: Policy, sessions: SessionContext = SessionContext()) -> None:
+def validate_ohlcv(snapshot: MarketSnapshot, now: datetime, max_age_days: int,
+                   sessions: SessionContext = SessionContext()) -> tuple[DailyBar, ...]:
+    """Check price history and finality before applying signal or liquidity rules."""
+    if now.utcoffset() is None:
+        raise Gate("INVALID_INPUT", "timezone_required")
     bars = snapshot.candles
     local = now.astimezone(JAKARTA)
     dates = [b.date for b in bars]
@@ -128,10 +132,15 @@ def check(snapshot: Snapshot, now: datetime, policy: Policy, sessions: SessionCo
             raise Gate("INVALID_INPUT", "session_mismatch")
         if not sessions.is_session(target) or target > expected or finals[-1].date != target:
             raise Gate("DATA_UNAVAILABLE", "session_incomplete")
-    elif now - snapshot.as_of > timedelta(days=policy.max_age_days) or finals[-1].date < expected:
+    elif now - snapshot.as_of > timedelta(days=max_age_days) or finals[-1].date < expected:
         raise Gate("DATA_UNAVAILABLE", "stale")
     if bars[-1].finality == "provisional" and dates[-1] != local.date():
         raise Gate("DATA_UNAVAILABLE", "stale_provisional")
+    return finals
+
+
+def check(snapshot: Snapshot, now: datetime, policy: Policy, sessions: SessionContext = SessionContext()) -> None:
+    finals = validate_ohlcv(snapshot, now, policy.max_age_days, sessions)
     if len(finals) < policy.min_final_bars:
         raise Gate("DATA_UNAVAILABLE", "insufficient_history")
     if turnover(finals, policy.liquidity_window) < policy.min_median_turnover:
