@@ -4,19 +4,21 @@ import { ChevronDown, Info } from 'lucide-react';
 import { GlassPanel } from '../../components/glass/GlassPrimitives';
 import { cn } from '../../lib/formatters';
 import { b3Enabled } from '../../services/b3';
+import { MarketTechnical } from './MarketTechnical';
+import { idxEnabled } from '../../services/idx';
 import { B3Screener } from './B3Screener';
 import { ManualScanTab } from './ManualScanTab';
 import { RsiDivergenceTab, type RsiFilterState } from './RsiDivergenceTab';
 import { StochasticTab, type StochasticFilterState } from './StochasticTab';
 
-type ScreenerTabKey = 'stochastic' | 'rsi' | 'manual';
+type ScreenerTabKey = 'stochastic' | 'rsi' | 'manual' | 'market';
 
 export function ScreenerPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab');
 
   const [activeTab, setActiveTab] = useState<ScreenerTabKey>(() => {
-    if (tabParam === 'rsi' || tabParam === 'manual') return tabParam;
+    if (tabParam === 'rsi' || tabParam === 'manual' || (idxEnabled && tabParam === 'market')) return tabParam;
     return 'stochastic';
   });
 
@@ -37,7 +39,7 @@ export function ScreenerPage() {
   });
 
   useEffect(() => {
-    if (tabParam === 'stochastic' || tabParam === 'rsi' || tabParam === 'manual') {
+    if (tabParam === 'stochastic' || tabParam === 'rsi' || tabParam === 'manual' || (idxEnabled && tabParam === 'market')) {
       setActiveTab(tabParam);
     }
   }, [tabParam]);
@@ -70,6 +72,7 @@ export function ScreenerPage() {
               { id: 'stochastic', label: 'Stochastic' },
               { id: 'rsi', label: 'RSI Divergence' },
               { id: 'manual', label: 'Manual Scan' },
+              ...(idxEnabled ? [{ id: 'market', label: 'Teknikal pasar' }] : []),
             ] as Array<{ id: ScreenerTabKey; label: string }>
           ).map((t) => (
             <button
@@ -121,7 +124,8 @@ export function ScreenerPage() {
         </div>
       </div>
 
-      {b3Enabled && <B3Screener tab={activeTab} />}
+      {idxEnabled && activeTab === 'market' && <MarketTechnical />}
+      {b3Enabled && activeTab !== 'market' && <B3Screener tab={activeTab} />}
 
       {!b3Enabled && activeTab === 'stochastic' && (
         <StochasticTab

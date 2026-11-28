@@ -7,3 +7,9 @@ dist/
 __pycache__/
 .pytest_cache/
 backend/.render-python/
+
+# Private IDX market database, quota ledger and generated coverage reports
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite.coverage.csv

@@ -415,6 +415,38 @@ try {
     }
   });
 
+  if (process.env.DESCHART_IDX_DATABASE) {
+    await step('real historical market scan, pagination and stock chart (private ODbL archive)', async () => {
+      assert.equal((await api('/api/idx/scans', undefined, 'POST')).status, 401);
+      assert.equal((await api('/api/idx/scans', memberAuth.access_token, 'POST')).status, 403);
+      await owner.goto(`${base}/screener?tab=market`);
+      await owner.getByRole('button', { name: 'Pindai seluruh pasar' }).click();
+      await owner.getByText('921 / 921 ticker dipindai', { exact: false }).waitFor({ timeout: 60000 });
+      const id = new URL(owner.url()).searchParams.get('scan');
+      const coverage = await (await api(`/api/idx/scans/${id}/coverage.csv`, ownerAuth.access_token)).text();
+      assert.equal(coverage.trim().split(/\r?\n/).length, 922);
+      const download = owner.waitForEvent('download');
+      await owner.getByRole('button', { name: 'Unduh cakupan CSV' }).click();
+      assert.equal((await download).suggestedFilename(), `idx-coverage-${id}.csv`);
+      const unique = new Set();
+      for (let offset = 0; offset < 921; offset += 50) {
+        const { rows, total } = await (await api(`/api/idx/scans/${id}?offset=${offset}`, ownerAuth.access_token)).json();
+        assert.equal(total, 921);
+        rows.forEach(row => { assert.notEqual(row.freshness, 'current'); unique.add(row.ticker); });
+      }
+      assert.equal(unique.size, 921);
+      await owner.getByRole('button', { name: 'Berikutnya' }).click();
+      await owner.getByText('51–100 dari 921').waitFor();
+      await owner.getByLabel('Cari ticker pasar').fill('BBCA');
+      await owner.getByRole('link', { name: 'BBCA', exact: true }).click();
+      await owner.getByRole('heading', { name: 'Profil teknikal BBCA' }).waitFor();
+      await owner.getByText('92 candle', { exact: false }).waitFor();
+      await owner.locator('[aria-label="Grafik harga interaktif BBCA"] canvas').first().waitFor();
+      await owner.reload();
+      await owner.getByText('92 candle', { exact: false }).waitFor();
+    });
+  }
+
   await step('trial expiry, expired bearer, and logout', async () => {
     execFileSync(process.env.UAT_PYTHON || 'backend/.venv/bin/python', ['-c', `
 import os, sys, psycopg

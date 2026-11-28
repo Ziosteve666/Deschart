@@ -13,6 +13,8 @@ from .b4.accounts import Accounts
 from .b7.database import Operations
 from .b7.http import build_router
 from .b3.http import create_router
+from .idx.http import market_router
+from .b3.store import PostgresStore
 from .market_data.models import normalize
 from .market_data.provider import configured_provider, universe, UNIVERSE_REVISION, InvalidSnapshot, Unavailable
 from .versions import API_SCHEMA, ENGINE, ALGORITHM_CONFIG
@@ -84,10 +86,16 @@ def create_app(dist: Path = DIST, *, auth_transport=None, payment_transport=None
         app.include_router(accounts.router())
         app.include_router(build_router(accounts, operations, payment_transport=payment_transport))
 
+        market_path = os.getenv("DESCHART_IDX_DATABASE")
+        if market_path:
+            if not dsn:
+                raise RuntimeError("Market-wide scans require the existing Owner RSI configuration")
+            app.include_router(market_router(market_path, accounts, PostgresStore(dsn).current_rsi_settings))
+
         @app.middleware("http")
         async def private_api(request, call_next):
             response = await call_next(request)
-            if request.url.path.startswith(("/api/b3/", "/api/b4/", "/api/b7/")):
+            if request.url.path.startswith(("/api/b3/", "/api/b4/", "/api/b7/", "/api/idx/")):
                 response.headers["Cache-Control"] = "no-store"
             return response
 

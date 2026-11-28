@@ -1,5 +1,7 @@
 # Data pasar IDX di DESCHART
 
+Untuk pemindaian teknikal 921 kode, laporan cakupan per ticker, biaya dan langkah aktivasi, lihat [Teknikal pasar IDX](teknikal-pasar.md). UAT historis 28 November 2026 memvalidasi 770 ticker. Cakupan sesi 27 November adalah 0. Uraian di bawah mendokumentasikan jalur publikasi EOD berlisensi dan checkpoint sebelumnya.
+
 ## Hasil audit Zio Quant per 27 November 2026
 
 - DESCHART diperiksa dari `4921b6b6433f56e5b07381a80343fbe0f585bbd6`. Zio Quant diperiksa dari `main` pada `9d7ae84c94d1b47e5251eb0beefdd44c1e17b542` dan `data` pada `c3c668eb0dabb3a12b92a5dc67f13c9d0bc148c9`. [Kode Zio Quant](https://github.com/Ziosteve666/Zio-Quant/tree/9d7ae84c94d1b47e5251eb0beefdd44c1e17b542) · [Publikasi terakhir](https://github.com/Ziosteve666/Zio-Quant/commit/c3c668eb0dabb3a12b92a5dc67f13c9d0bc148c9)

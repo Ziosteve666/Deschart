@@ -29,6 +29,15 @@ def reason_text(code: str) -> str:
     return MISSING_MESSAGES.get(code) or presentation.message((code,))
 
 
+def price_series(bars, period, settings):
+    """OHLCV indicators for a validated, contiguous series of exchange sessions."""
+    closes = [bar.close for bar in bars]
+    k, d = stochastic.series(bars, settings)
+    values = zip(bars, sma(closes, 20), sma(closes, 50), wilder_rsi(closes, period), k, d, strict=True)
+    return [{**bar.model_dump(mode="json"), "ma20": ma20, "ma50": ma50, "rsi": momentum, "k": ks, "d": ds}
+            for bar, ma20, ma50, momentum, ks, ds in values]
+
+
 class Analysis:
     def __init__(self, settings: dict | None = None):
         if settings is None:
@@ -86,16 +95,8 @@ class Analysis:
             status = "skipped"
         else:
             status = "success"
-        series = []
-        if price_status != "unavailable":
-            closes = [bar.close for bar in snapshot.candles]
-            k, d = stochastic.series(snapshot.candles, self.stochastic)
-            for bar, ma20, ma50, rsi_value, ks, ds in zip(
-                snapshot.candles, sma(closes, 20), sma(closes, 50),
-                wilder_rsi(closes, self.rsi.period), k, d, strict=True
-            ):
-                series.append({**bar.model_dump(mode="json"), "ma20": ma20, "ma50": ma50,
-                               "rsi": rsi_value, "k": ks, "d": ds})
+        series = (price_series(snapshot.candles, self.rsi.period, self.stochastic)
+                  if price_status != "unavailable" else [])
         markers = [
             {"date": event.cross_date.isoformat(),
              "label": "Golden Cross" if event.kind == "GOLDEN_CROSS" else "Death Cross"}

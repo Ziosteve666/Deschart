@@ -30,6 +30,8 @@ import type {
 import { b4Enabled } from '../../services/b4/client';
 import { NotesTab } from './NotesTab';
 import { SignalsTab } from './SignalsTab';
+import { MarketStock } from './MarketStock';
+import { idxEnabled } from '../../services/idx';
 import { StockChartPanel } from './StockChartPanel';
 import { TradePlannerTab } from './TradePlannerTab';
 
@@ -57,6 +59,14 @@ function analysisPlan(data: StockAnalysis): StockTradePlanBundle {
 }
 
 export function StockProfilePage() {
+  const { ticker = '' } = useParams();
+  const [params] = useSearchParams();
+  const scan = params.get('idx_scan');
+  if (idxEnabled && scan) return <MarketStock key={scan + ticker} scan={scan} ticker={ticker.toUpperCase()} />;
+  return <StandardProfile />;
+}
+
+function StandardProfile() {
   const { ticker: rawTicker } = useParams<{ ticker: string }>();
   const ticker = (rawTicker ?? '').toUpperCase();
   const [params, setParams] = useSearchParams();

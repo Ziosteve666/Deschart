@@ -197,7 +197,7 @@ export function StockChartPanel({
   candles: OhlcvCandle[];
   activeTradeScenario: TradePlanScenario | null;
   showTradeOverlays: boolean;
-  backend?: { mode: StockAnalysis['mode']; rsiPeriod: number; markers: StockAnalysis['markers'] };
+  backend?: { mode: StockAnalysis['mode'] | 'technical'; rsiPeriod: number; markers: StockAnalysis['markers'] };
 }) {
   const { preferences } = usePreferences();
   const { session } = useAuth();
@@ -211,7 +211,7 @@ export function StockChartPanel({
 
   async function archiveImage() {
     const chart = chartRef.current;
-    if (!userId || !backend || !chart || archiving || !candles.length) return;
+    if (!userId || !backend || backend.mode === 'technical' || !chart || archiving || !candles.length) return;
     setArchiving(true);
     setArchiveStatus(undefined);
     try {
@@ -929,7 +929,7 @@ export function StockChartPanel({
           </div>
         </div>
 
-        {b4Enabled && backend && userId && candles.length > 0 && <div className="mt-3 flex flex-wrap items-center gap-2">
+        {b4Enabled && backend && backend.mode !== 'technical' && userId && candles.length > 0 && <div className="mt-3 flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => void archiveImage()} disabled={archiving}
             className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[#C8D8E8] bg-white/75 px-3 text-xs font-semibold text-[#355674] hover:bg-white disabled:opacity-50">
             <Camera className="h-4 w-4" aria-hidden="true" />
