@@ -52,19 +52,6 @@ PYTHONPATH=. .venv/bin/python tests/idx/verify_market_archive.py "$IDX_DB" "$IDX
 
 Angka terakhir adalah ID dari perintah scan. Untuk data Zio yang memang diizinkan bagi pemilik, subperintah `zio-archive --archive FILE.gz --metadata META.json --confirm-private-use` membaca format asli secara streaming, memeriksa identitas/jumlah/tanggal, dan menolak volume nol yang ambigu. Pakai database privat terpisah. Pengujian adapter format Zio memakai data terkontrol. Riwayat asli Zio hanya diaudit dalam tugas ini.
 
-## Usulan aktivasi terpisah dan biaya
+## Aktivasi hosted
 
-1. Tetapkan penyedia dengan izin pengambilan, penyimpanan, tampilan dan analisis turunan, hak penggunaan hosted, daftar efek, kalender, satuan volume, revisi penyesuaian dan kuota yang sesuai. Harga kontrak feed belum tersedia. Simpan referensi dan kredensial asli hanya di sisi server. [Kontrak ekspor atau HTTPS B5](market-data.md)
-2. Pilih satu host dengan disk POSIX persisten yang mendukung SQLite WAL dan file lock. Importer dan web harus mengakses volume yang sama. Siapkan direktori privat dan backup konsisten memakai API backup SQLite, lalu uji restore. Dua scan dan arsip historis di UAT memakai 17.399.808 byte untuk file SQLite setelah checkpoint. Ukur lagi untuk feed, retensi, WAL dan backup sebenarnya. Penyimpanan Render Free sementara. Pada Render, disk persisten terikat ke satu instance. Cron service terpisah tidak bisa memasang disk web yang sama. [Disk Render](https://render.com/docs/disks)
-3. Setelah persetujuan, bangun web dengan `sh backend/render-build.sh`, jalankan `sh backend/start.sh` dan gunakan `/healthz`. Pertahankan konfigurasi B4, role database TLS, dan setelan pembayaran yang sudah disetujui. Isi database dahulu sebelum mengikat API. Pada mesin yang memiliki volume, jalankan perintah berikut dari `backend`. Manifest berisi kontrak B5 dengan feed dan kalender. `DESCHART_B5_DATA_APPROVAL` harus cocok dengan kontrak. Untuk HTTPS ganti `--directory "$IDX_EXPORT"` dengan `--https` dan sediakan `DESCHART_B3_FEED_URL` serta `DESCHART_B3_FEED_TOKEN`.
-
-   ```sh
-   .venv/bin/python -m tools.idx_market --db "$IDX_DB" feed --manifest "$IDX_MANIFEST" --directory "$IDX_EXPORT"
-   .venv/bin/python -m tools.idx_market --db "$IDX_DB" report > "$IDX_DB.coverage.csv"
-   .venv/bin/python -m tools.idx_market --db "$IDX_DB" scan --owner-settings
-   ```
-
-4. Set `DESCHART_IDX_DATABASE` pada backend dan `VITE_DESCHART_IDX=1` saat build frontend, bersama B4 aktif di kedua sisi. Backend memerlukan akses ke setelan RSI yang sudah ada. Untuk refresh otomatis di host yang mendukung cron, jadwalkan perintah feed di akun layanan pemilik volume, misalnya `15 10,11 * * 1-5` pada scheduler UTC (17.15 dan 18.15 WIB). Gunakan exit status nonnol untuk menandai perolehan parsial dan ambil laporan. Pemindaian dapat dijalankan sesudah refresh sukses atau melalui UI. Pada Render, jalankan importer pada instance pemilik disk dan setujui mekanisme pemicu di instance itu sebelum menjadwalkannya.
-5. Cocokkan hasil feed dengan bukti asli provider, target sesi BEI, angka turnover dan alasan tiap ticker. Uji member/Owner, chart, paginasi, reload dan recovery di staging. Untuk rollback fitur, nonaktifkan flag frontend dan lepas binding database pasar setelah backup. Belum ada merge, deploy, perubahan skema produksi, atau aktivasi scheduler pada tugas ini.
-
-**Biaya layanan baru selama pengerjaan US$0.** Tidak ada pembelian feed, disk atau compute. Contoh anggaran Render satu bulan penuh adalah compute US$7 ditambah disk 2 GB × US$0,25 = **US$7,50/bulan**, sebelum lisensi, pajak, backup eksternal, perubahan plan workspace dan kelebihan trafik. Jika compute berbayar sudah ada dengan kapasitas cukup, biaya tambahan disk 2 GB saja adalah US$0,50/bulan. Kapasitas dan total tagihan produksi belum dapat ditetapkan sebelum penawaran feed serta pilihan hosting disetujui. [Tarif Render](https://render.com/pricing) · [Paket compute](https://render.com/articles/set-up-self-hosted-github-actions-runners-on-render)
+CP2 historis memakai snapshot dari build dan penyimpanan kerja sementara pada Render Free. Ikuti [preflight CP2](cp2-hosted-uat.md). Riwayat scan pada mode Free dapat dibangun kembali dari sumber. Feed EOD terkini tetap menunggu penyedia dan izin yang sesuai dengan [kontrak ekspor atau HTTPS B5](market-data.md).

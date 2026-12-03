@@ -20,6 +20,21 @@ case "${DESCHART_B4_ENABLED:-0}:${VITE_DESCHART_B4:-0}" in
         ;;
 esac
 
+case "${DESCHART_IDX_SNAPSHOT:-0}" in
+    0) ;;
+    1)
+        if [ "${DESCHART_B4_ENABLED:-0}" != 1 ] || [ -n "${DESCHART_IDX_DATABASE:-}" ]; then
+            echo "Historical IDX snapshot mode requires B4 and its own temporary database." >&2
+            exit 1
+        fi
+        export VITE_DESCHART_IDX=1 VITE_DESCHART_IDX_SNAPSHOT=1
+        ;;
+    *)
+        echo "DESCHART_IDX_SNAPSHOT must be 0 or 1." >&2
+        exit 1
+        ;;
+esac
+
 if [ "$(uname -m)" != x86_64 ]; then
     echo "The Render build bootstrap targets Linux x86_64." >&2
     exit 1
@@ -51,3 +66,6 @@ node --version
 uv --version
 sh backend/build.sh
 backend/.venv/bin/python --version
+if [ "${DESCHART_IDX_SNAPSHOT:-0}" = 1 ]; then
+    (cd backend && .venv/bin/python -m tools.idx_snapshot build)
+fi

@@ -59,6 +59,8 @@ export function MarketTechnical() {
       <button className={control} onClick={start} disabled={starting}>Pindai seluruh pasar</button>
       {page && <span role="status">{page.job.processed} / {page.job.total} ticker dipindai · Target sesi {page.job.expected}</span>}
     </div>
+    {import.meta.env.VITE_DESCHART_IDX_SNAPSHOT === '1' &&
+      <p>Data historis dimuat saat layanan menyala. Pindai kembali untuk membuat hasil baru setelah layanan dimulai ulang.</p>}
     {scan && loading && !error && <p role="status">Memuat hasil pemindaian…</p>}
     {error && <div className="flex flex-wrap items-center gap-2">
       <p role="alert">{error}</p>

@@ -124,7 +124,7 @@ def read_series(db, history, period, calendar):
     return technical(bars, period, calendar)
 
 
-def queue(path, period):
+def queue(path, period, *, first_scan_id=None):
     with connect(path) as db:
         db.execute("begin immediate")
         release = db.execute("select i.* from imports i join dataset d on i.id=d.active").fetchone()
@@ -141,8 +141,9 @@ def queue(path, period):
             raise ValueError("Pemindaian lain masih berjalan.")
         count = db.execute("select count(*) from coverage where import_id=?", (release["id"],)).fetchone()[0]
         return db.execute(
-            "insert into scans(import_id,expected,period,status,total) values(?,?,?,'running',?)",
-            (*args, count),
+            """insert into scans(id,import_id,expected,period,status,total)
+               values((select ? where not exists (select 1 from scans)),?,?,?,'running',?)""",
+            (first_scan_id, *args, count),
         ).lastrowid
 
 

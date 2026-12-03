@@ -3,6 +3,7 @@
 import hashlib
 import io
 import os
+import secrets
 from contextlib import asynccontextmanager, contextmanager
 from threading import Lock
 from typing import Annotated, Literal
@@ -29,6 +30,8 @@ def market_router(path, accounts, settings):
         if not approval or not identity.startswith(f"licensed:{key}:"):
             raise ValueError("Market database and feed approval do not match")
     lock = Lock()
+    # Avoid reusing a stale result URL for a different scan after a cold start.
+    first_scan_id = secrets.randbits(52) + 1 if os.getenv("DESCHART_IDX_SNAPSHOT") == "1" else None
 
     @contextmanager
     def open_dataset():
@@ -94,7 +97,7 @@ def market_router(path, accounts, settings):
         if not current:
             raise HTTPException(503, "Konfigurasi RSI pemilik belum tersedia.")
         try:
-            scan_id = queue(path, current["period"])
+            scan_id = queue(path, current["period"], first_scan_id=first_scan_id)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
         background.add_task(worker)

@@ -102,9 +102,10 @@ def test_interrupted_ingest_and_scan_resume_without_publishing_partial_universe(
     run = ingest(path, source)
     assert len(calls) == len(set(calls)) + 1
     assert ingest(path, source) == run
-    job = store.queue(path, 10)
+    job = store.queue(path, 10, first_scan_id=10000)
+    assert job == 10000
     assert store.step(path)
-    assert store.queue(path, 10) == job
+    assert store.queue(path, 10, first_scan_id=20000) == job
     with pytest.raises(ValueError, match="lain"):
         store.queue(path, 14)
     with store.connect(path) as db:
