@@ -118,6 +118,12 @@ def test_interrupted_ingest_and_scan_resume_without_publishing_partial_universe(
             r["ticker"] for offset in range(0, 122, 50) for r in store.page(db, record, offset, 50)["rows"]
         ]
         assert retrieved == tickers
+        db.execute("update coverage set last_session='2026-05-29' where ticker='T121'")
+        db.execute("update coverage set last_session='2026-05-28' where ticker='T120'")
+        sorted_page = store.page(db, record, 0, 2, prefix="T", state="unavailable", sort="latest")
+        assert sorted_page["total"] == 122
+        assert [r["ticker"] for r in sorted_page["rows"]] == ["T121", "T120"]
+        assert store.page(db, record, 2, 1, sort="latest")["rows"][0]["ticker"] == "T000"
 
 
 def test_window_math_and_reset_after_missing_session():

@@ -110,6 +110,7 @@ def market_router(path, accounts, settings):
         prefix: str = Query("", pattern=r"^[A-Z0-9]{0,6}$"),
         screen: Literal["all", "ma", "oversold", "stoch"] = "all",
         state: Literal["all", "current", "stale", "unavailable", "unverified"] = "all",
+        sort: Literal["ticker", "latest", "rsi"] = "ticker",
     ):
         with open_dataset() as db:
             job = job_record(db, scan_id)
@@ -123,7 +124,7 @@ def market_router(path, accounts, settings):
             return {
                 "job": job_info(job),
                 "counts": counts,
-                **page(db, job, offset, limit, prefix, screen, state),
+                **page(db, job, offset, limit, prefix, screen, state, sort),
             }
 
     @router.get("/scans/{scan_id}/coverage.csv")

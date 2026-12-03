@@ -13,27 +13,32 @@ export function MarketTechnical() {
   const [prefix, setPrefix] = useState('');
   const [state, setState] = useState('all');
   const [screen, setScreen] = useState('all');
-  const [page, setPage] = useState<MarketResults>();
+  const [sort, setSort] = useState('ticker');
+  const [retry, setRetry] = useState(0);
+  const [results, setResults] = useState<MarketResults>();
+  const page = results && String(results.job.id) === scan ? results : undefined;
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
   useEffect(() => {
-    setPage(undefined);
     setError('');
     if (!scan) return;
+    setLoading(true);
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function load() {
       try {
-        const data = await idxRequest<MarketResults>(`/${encodeURIComponent(scan!)}?offset=${offset}&prefix=${prefix}&screen=${screen}&state=${state}`,
+        const data = await idxRequest<MarketResults>(`/${encodeURIComponent(scan!)}?offset=${offset}&prefix=${prefix}&screen=${screen}&state=${state}&sort=${sort}`,
           { signal: controller.signal });
         if (controller.signal.aborted) return;
-        setPage(data);
+        setResults(data);
         if (data.job.status === 'running') timer = setTimeout(load, 1000);
       } catch (err) { if (!controller.signal.aborted) setError((err as Error).message); }
+      finally { if (!controller.signal.aborted) setLoading(false); }
     }
     void load();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [scan, offset, prefix, screen, state]);
+  }, [scan, offset, prefix, screen, state, sort, retry]);
 
   async function start() {
     setStarting(true);
@@ -44,6 +49,7 @@ export function MarketTechnical() {
       const next = new URLSearchParams(params);
       next.set('scan', String(job.id));
       setParams(next);
+      setRetry(value => value + 1);
     } catch (err) { setError((err as Error).message); }
     finally { setStarting(false); }
   }
@@ -53,7 +59,11 @@ export function MarketTechnical() {
       <button className={control} onClick={start} disabled={starting}>Pindai seluruh pasar</button>
       {page && <span role="status">{page.job.processed} / {page.job.total} ticker dipindai · Target sesi {page.job.expected}</span>}
     </div>
-    {error && <p role="alert">{error}</p>}
+    {scan && loading && !error && <p role="status">Memuat hasil pemindaian…</p>}
+    {error && <div className="flex flex-wrap items-center gap-2">
+      <p role="alert">{error}</p>
+      {scan && <button className={control} onClick={() => setRetry(value => value + 1)}>Muat ulang hasil</button>}
+    </div>}
     {page && <>
       <p>{page.job.historical ? 'Uji historis privat' : 'Feed berlisensi'} · {page.job.source}</p>
       <button className={control} onClick={() => void downloadCoverage(page.job.id).catch(err => setError(err.message))}>
@@ -62,7 +72,7 @@ export function MarketTechnical() {
       <p>Terkini {page.counts.current ?? 0} · Historis {page.counts.stale ?? 0} · Tidak tersedia {page.counts.unavailable ?? 0} · Belum terverifikasi {page.counts.unverified ?? 0}</p>
       <p>Indikator dihitung dari OHLCV. Sinyal perdagangan tetap memerlukan nilai transaksi reguler dan pemeriksaan strategi.</p>
     </>}
-    {scan && <div className="flex flex-wrap gap-2">
+    {page?.job.status === 'complete' && <div className="flex flex-wrap gap-2">
       <input className={control} aria-label="Cari ticker pasar" placeholder="Cari kode saham" value={prefix} maxLength={6}
         onChange={e => { setOffset(0); setPrefix(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '')); }} />
       <select className={control} aria-label="Status data" value={state} onChange={e => { setOffset(0); setState(e.target.value); }}>
@@ -73,8 +83,13 @@ export function MarketTechnical() {
         <option value="all">Semua ticker</option><option value="oversold">RSI di bawah 30</option>
         <option value="ma">MA20 di atas MA50</option><option value="stoch">Stochastic K di atas D</option>
       </select>
+      <select className={control} aria-label="Urutkan hasil" value={sort} onChange={e => { setOffset(0); setSort(e.target.value); }}>
+        <option value="ticker">Kode saham A–Z</option>
+        <option value="latest">Sesi terakhir terbaru</option>
+        <option value="rsi">RSI terendah</option>
+      </select>
     </div>}
-    {page && <><div className="overflow-x-auto"><table className="w-full text-left tabular-nums">
+    {page?.job.status === 'complete' && !loading && !error && <><div className="overflow-x-auto"><table className="w-full text-left tabular-nums">
       <thead><tr>{['Ticker', 'Status pada sesi target', 'Sesi terakhir', 'Candle', 'MA20', 'MA50',
         `RSI (${page.job.period})`, '%K', '%D'].map(title => <th key={title} className="whitespace-nowrap p-2">{title}</th>)}</tr></thead>
       <tbody>{page.rows.map(row => <tr className="border-t border-[#C8D8E8]" key={row.ticker}>

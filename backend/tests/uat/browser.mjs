@@ -423,6 +423,10 @@ try {
       await owner.getByRole('button', { name: 'Pindai seluruh pasar' }).click();
       await owner.getByText('921 / 921 ticker dipindai', { exact: false }).waitFor({ timeout: 60000 });
       const id = new URL(owner.url()).searchParams.get('scan');
+      for (const suffix of ['/coverage.csv', '/stocks/BBCA']) {
+        assert.equal((await api(`/api/idx/scans/${id}${suffix}`)).status, 401);
+        assert.equal((await api(`/api/idx/scans/${id}${suffix}`, memberAuth.access_token)).status, 403);
+      }
       const coverage = await (await api(`/api/idx/scans/${id}/coverage.csv`, ownerAuth.access_token)).text();
       assert.equal(coverage.trim().split(/\r?\n/).length, 922);
       const download = owner.waitForEvent('download');
@@ -437,6 +441,15 @@ try {
       assert.equal(unique.size, 921);
       await owner.getByRole('button', { name: 'Berikutnya' }).click();
       await owner.getByText('51–100 dari 921').waitFor();
+      await owner.route(url => url.pathname === `/api/idx/scans/${id}`, route => route.abort(), { times: 1 });
+      await owner.getByLabel('Urutkan hasil').selectOption('latest');
+      await owner.getByRole('button', { name: 'Muat ulang hasil' }).click();
+      await owner.getByText('1–50 dari 921').waitFor();
+      const first = owner.locator('tbody tr').first();
+      await first.getByText('2026-05-29', { exact: true }).waitFor();
+      await owner.getByLabel('Status data').selectOption('unavailable');
+      await owner.getByText('1–50 dari 151').waitFor();
+      await owner.getByLabel('Status data').selectOption('all');
       await owner.getByLabel('Cari ticker pasar').fill('BBCA');
       await owner.getByRole('link', { name: 'BBCA', exact: true }).click();
       await owner.getByRole('heading', { name: 'Profil teknikal BBCA' }).waitFor();
@@ -444,6 +457,17 @@ try {
       await owner.locator('[aria-label="Grafik harga interaktif BBCA"] canvas').first().waitFor();
       await owner.reload();
       await owner.getByText('92 candle', { exact: false }).waitFor();
+      const desktopSize = owner.viewportSize();
+      await owner.setViewportSize({ width: 393, height: 851 });
+      try {
+        for (const ticker of ['BBCA', 'BBRI', 'BMRI', 'TLKM', 'ASII']) {
+          await owner.goto(`${base}/stocks/${ticker}?idx_scan=${id}`);
+          await owner.locator(`[aria-label="Grafik harga interaktif ${ticker}"] canvas`).first().waitFor();
+          assert(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2));
+        }
+      } finally {
+        await owner.setViewportSize(desktopSize);
+      }
     });
   }
 

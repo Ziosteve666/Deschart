@@ -187,7 +187,10 @@ def step(path):
 FILTERS = {"all": "1", "oversold": "r.rsi < 30", "ma": "r.ma20 > r.ma50", "stoch": "r.k > r.d"}
 
 
-def page(db, job, offset, limit, prefix="", screen="all", state="all"):
+SORTS = {"ticker": "r.ticker", "latest": "c.last_session desc, r.ticker", "rsi": "r.rsi is null, r.rsi, r.ticker"}
+
+
+def page(db, job, offset, limit, prefix="", screen="all", state="all", sort="ticker"):
     where = "r.scan_id=? and r.ticker >= ? and r.ticker < ? and " + FILTERS[screen]
     args = (job["id"], prefix, prefix + "\uffff")
     if state != "all":
@@ -198,7 +201,7 @@ def page(db, job, offset, limit, prefix="", screen="all", state="all"):
         """select r.*,c.last_session,c.bars,c.reason,c.rejected from results r
         join coverage c on c.ticker=r.ticker and c.import_id=? where """
         + where
-        + " order by r.ticker limit ? offset ?",
+        + f" order by {SORTS[sort]} limit ? offset ?",
         (job["import_id"], *args, limit, offset),
     )
     return {"total": total, "rows": [dict(row) for row in rows]}
